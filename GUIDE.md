@@ -11,7 +11,15 @@
 | 발음 | 아이폰에 설치된 영어 음성 |
 | 소스 코드 | https://github.com/hiruda743/ruda-english-wordbook |
 
-## 1. 처음 한 번만 하는 설정
+## 0. PC에서 준비하고 아이폰으로 쓰기
+
+1. **(PC) Pages 켜기**: 저장소 Settings → Pages → Source를 'Deploy from a branch', Branch를 `main` / `(root)`로 고르고 Save. 1~2분 뒤 저장소 Actions 탭에 초록 체크가 뜨면 완료.
+2. **(PC) 토큰 만들기**: https://github.com/settings/tokens/new?scopes=gist&description=ruda-wordbook 에서 gist만 체크, Expiration은 No expiration, Generate token. ghp_로 시작하는 토큰을 복사.
+3. **(PC → 아이폰) 토큰 옮기기**: 메모 앱(아이클라우드 동기화)이나 카카오톡 '나와의 채팅'에 붙여 넣어 아이폰으로 보낸 뒤, 연결이 끝나면 그 메시지는 지우기.
+4. **(PC → 아이폰) 주소 옮기기**: PC 크롬에서 앱 주소를 열고 주소창 오른쪽의 공유 아이콘 → 'QR 코드 만들기'. 아이폰 카메라로 QR을 비추면 사파리로 열림.
+5. **(아이폰)** 사파리 공유 버튼 → 홈 화면에 추가 → 'Ruda Words' 아이콘으로 열고, 설정 탭 → 깃허브로 동기화에 토큰 붙여 넣기 → 깃허브 연결.
+
+## 1. 처음 한 번만 하는 설정 (아이폰만으로 할 때)
 
 1. 아이폰 **사파리**에서 앱 주소를 엽니다. 크롬에서는 홈 화면 추가가 제한적이라 사파리를 쓰세요.
 2. 공유 버튼 → **홈 화면에 추가** → 이름이 'Ruda Words'로 표시됩니다.
