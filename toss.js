@@ -21,7 +21,32 @@ const estimate = raw => Math.round(raw / 35 * 20) * 10;
 /* ---------- 소리 ---------- */
 let AC = null;
 function beep(f = 880, d = .22) { try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); const o = AC.createOscillator(), g = AC.createGain(); o.frequency.value = f; o.connect(g); g.connect(AC.destination); g.gain.setValueAtTime(.0001, AC.currentTime); g.gain.exponentialRampToValueAtTime(.35, AC.currentTime + .02); g.gain.exponentialRampToValueAtTime(.0001, AC.currentTime + d); o.start(); o.stop(AC.currentTime + d + .02) } catch (e) { } }
-function unlockAudio() { try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); AC.resume() } catch (e) { } try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u) } catch (e) { } }
+function unlockAudio() { R().setSession('playback'); try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); AC.resume() } catch (e) { } }
+/* 마이크: 녹음할 때만 켜고 바로 끔 (켜 둔 채로는 아이폰 소리가 막히거나 작아짐) */
+const MIC_OK = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+async function micPermit() { if (!MIC_OK()) return false; try { R().setSession('play-and-record'); const s = await navigator.mediaDevices.getUserMedia({ audio: true }); s.getTracks().forEach(x => x.stop()); return true } catch (e) { return false } finally { R().setSession('playback') } }
+function micRelease(r) { if (r.stream) r.stream.getTracks().forEach(x => x.stop()); r.stream = null; R().setSession('playback') }
+function recStart() {
+  const r = { chunks: [], stream: null, mr: null, stopped: false };
+  r.ready = (async () => {
+    try {
+      R().setSession('play-and-record'); r.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (r.stopped) { micRelease(r); return false }
+      const mt = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m));
+      r.mr = new MediaRecorder(r.stream, mt ? { mimeType: mt } : undefined);
+      r.mr.ondataavailable = e => { if (e.data && e.data.size) r.chunks.push(e.data) }; r.mr.start(); return true;
+    } catch (e) { micRelease(r); return false }
+  })();
+  return r;
+}
+function recStop(r) {
+  if (r.done) return r.done; r.stopped = true;
+  return r.done = r.ready.then(ok => new Promise(res => {
+    if (!ok || !r.mr || r.mr.state === 'inactive') { micRelease(r); return res(null) }
+    r.mr.onstop = () => { const b = new Blob(r.chunks, { type: r.mr.mimeType || 'audio/mp4' }); micRelease(r); setTimeout(() => res(b.size ? b : null), 250) };
+    try { r.mr.stop() } catch (e) { micRelease(r); res(null) }
+  }));
+}
 function sayOne(text) { R().say(text) }
 
 /* ---------- 메인 화면 ---------- */
@@ -155,20 +180,17 @@ async function shadow(items, back) {
   if (t.shReps == null) t.shReps = 1; if (t.shAuto == null) t.shAuto = true;
   const sents = []; items.forEach(it => sentsOf(it).forEach((s, k, a) => sents.push({ it, en: s.en, ko: s.ko, k, n: a.length })));
   if (SH) shStop();
-  SH = { items, sents, back, i: 0, token: 0, recs: {}, stream: null, mr: null, skip: null, playing: false, state: 'idle' };
+  SH = { items, sents, back, i: 0, token: 0, recs: {}, micOk: false, rec: null, skip: null, playing: false, state: 'idle' };
   if (!document.body.classList.contains('studying')) R().openStudy();
   shRender();
-  if (t.rec && navigator.mediaDevices && window.MediaRecorder) {
-    try { SH.stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch (e) { }
-  }
+  if (t.rec) { const ok = await micPermit(); if (SH) SH.micOk = ok }
   if (SH) shPlay(0);
 }
 
 function shStop() {
-  if (!SH) return; SH.token++; try { speechSynthesis.cancel() } catch (e) { }
+  if (!SH) return; SH.token++; R().hush();
   if (SH.skip) SH.skip();
-  if (SH.mr && SH.mr.state !== 'inactive') try { SH.mr.stop() } catch (e) { }
-  if (SH.stream) SH.stream.getTracks().forEach(x => x.stop());
+  if (SH.rec) recStop(SH.rec);
   if (SH.audio) try { SH.audio.pause() } catch (e) { }
   Object.values(SH.recs).forEach(u => URL.revokeObjectURL(u));
 }
@@ -203,9 +225,9 @@ function shRender() {
   $('#shx').onclick = shClose;
   $('#shp').onclick = () => shPlay(SH.i - 1);
   $('#shn').onclick = () => shPlay(SH.i + 1);
-  $('#shplay').onclick = () => { if (SH.playing) { SH.token++; try { speechSynthesis.cancel() } catch (e) { } if (SH.skip) SH.skip(); SH.playing = false; shStatus('idle'); shRender() } else shPlay(SH.i) };
+  $('#shplay').onclick = () => { if (SH.playing) { SH.token++; R().hush(); if (SH.skip) SH.skip(); SH.playing = false; shStatus('idle'); shRender() } else shPlay(SH.i) };
   $('#shorig').onclick = () => { SH.token++; if (SH.skip) SH.skip(); SH.playing = false; shRender(); sayOne(SH.sents[SH.i].en) };
-  if ($('#shmy')) $('#shmy').onclick = () => { SH.token++; try { speechSynthesis.cancel() } catch (e) { } if (SH.skip) SH.skip(); SH.playing = false; shRender(); try { SH.audio = new Audio(SH.recs[SH.i]); SH.audio.play() } catch (e) { } };
+  if ($('#shmy')) $('#shmy').onclick = () => { SH.token++; R().hush(); if (SH.skip) SH.skip(); SH.playing = false; shRender(); try { R().setSession('playback'); SH.audio = new Audio(SH.recs[SH.i]); SH.audio.play() } catch (e) { } };
   if ($('#shpeek')) $('#shpeek').onclick = () => { $('#shen').classList.remove('hid'); $('#shpeek').remove() };
   $$('[data-rep]').forEach(b => b.onclick = () => { t.shReps = +b.dataset.rep; R().save(); $$('[data-rep]').forEach(x => x.classList.toggle('on', x === b)) });
   $('#shauto').onchange = e => { t.shAuto = e.target.checked; R().save() };
@@ -219,7 +241,7 @@ function shRender() {
 function shStatus(kind, sec, left) {
   SH.state = kind; const el = $('#shs'); if (!el) return;
   if (kind === 'listen') el.innerHTML = `<span class="ph listen">${SPK} 원어민 듣기${st().shReps > 1 ? ` · ${SH.rep + 1}/${st().shReps}회` : ''}</span>`;
-  else if (kind === 'say') { sec = sec != null ? sec : SH.gapSec || 3; const C = 2 * Math.PI * 44; el.innerHTML = `<div class="ring ans sm"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="trk"/><circle cx="50" cy="50" r="44" class="bar" id="shbar" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg><b id="shsec">${Math.ceil(sec)}</b></div><span class="ph ans">${SH.stream ? MIC + ' ' : ''}따라 말하세요</span><button class="btn sm ghost" id="shok">다 말했어요</button>`; $('#shok').onclick = () => SH.skip && SH.skip() }
+  else if (kind === 'say') { sec = sec != null ? sec : SH.gapSec || 3; const C = 2 * Math.PI * 44; el.innerHTML = `<div class="ring ans sm"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="trk"/><circle cx="50" cy="50" r="44" class="bar" id="shbar" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg><b id="shsec">${Math.ceil(sec)}</b></div><span class="ph ans">${SH.micOk ? MIC + ' ' : ''}따라 말하세요</span><button class="btn sm ghost" id="shok">다 말했어요</button>`; $('#shok').onclick = () => SH.skip && SH.skip() }
   else if (kind === 'done') el.innerHTML = `<span class="ph read">잘했어요! 다음 문장으로 가거나 다시 들어 보세요</span>`;
   else el.innerHTML = `<span class="sub">▶를 누르면 듣고 따라 말하기가 시작돼요</span>`;
 }
@@ -228,29 +250,22 @@ function shSpeak(text, my) {
   return new Promise(res => {
     let done = false; const fin = () => { if (done) return; done = true; clearTimeout(to); if (SH) SH.skip = null; res() };
     const to = setTimeout(fin, (text.split(/\s+/).length * (st().shSlow ? 800 : 520) + 2500) / SPD);
-    SH.skip = () => { try { speechSynthesis.cancel() } catch (e) { } fin() };
-    if (SPD > 1 || !('speechSynthesis' in window)) { setTimeout(fin, 200); return }
-    try {
-      speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); const v = R().pickVoice();
-      u.lang = v ? v.lang : 'en-US'; if (v) u.voice = v; u.rate = st().shSlow ? .6 : Math.min(R().S.settings.rate || .9, 1);
-      u.onend = fin; u.onerror = fin; speechSynthesis.speak(u);
-    } catch (e) { fin() }
+    SH.skip = () => { R().hush(); fin() };
+    if (SPD > 1) { setTimeout(fin, 200); return }
+    R().speak(text, { rate: st().shSlow ? .6 : Math.min(R().S.settings.rate || .9, 1), onend: fin });
   });
 }
 
 function shGap(sec, idx) {
   return new Promise(res => {
-    const total = sec * 1000 / SPD, t0 = Date.now(); let done = false, chunks = [], iv;
-    const canRec = !!SH.stream;
+    const total = sec * 1000 / SPD, t0 = Date.now(); let done = false, iv;
+    const sh = SH, rec = sh.micOk ? (sh.rec = recStart()) : null;
     const fin = () => {
       if (done) return; done = true; clearInterval(iv); if (SH) SH.skip = null;
-      if (canRec && SH && SH.mr && SH.mr.state !== 'inactive') {
-        const mr = SH.mr; mr.onstop = () => { const b = new Blob(chunks, { type: mr.mimeType || 'audio/mp4' }); if (SH && b.size) { if (SH.recs[idx]) URL.revokeObjectURL(SH.recs[idx]); SH.recs[idx] = URL.createObjectURL(b) } if (SH) SH.mr = null; res() };
-        try { mr.stop() } catch (e) { res() }
-      } else res();
+      if (rec) recStop(rec).then(b => { if (b && SH === sh) { if (sh.recs[idx]) URL.revokeObjectURL(sh.recs[idx]); sh.recs[idx] = URL.createObjectURL(b) } if (sh.rec === rec) sh.rec = null; res() });
+      else res();
     };
     SH.skip = fin;
-    if (canRec) { try { const mt = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)); SH.mr = new MediaRecorder(SH.stream, mt ? { mimeType: mt } : undefined); SH.mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data) }; SH.mr.start() } catch (e) { SH.mr = null } }
     SH.gapSec = sec; shStatus('say', sec);
     const C = 2 * Math.PI * 44;
     iv = setInterval(() => { if (!SH) { clearInterval(iv); return } const el = Date.now() - t0, left = Math.max(0, total - el); const s = $('#shsec'), b = $('#shbar'); if (s) s.textContent = Math.ceil(left * SPD / 1000); if (b) b.setAttribute('stroke-dashoffset', String(C * el / total)); if (left <= 0) fin() }, 100);
@@ -259,7 +274,7 @@ function shGap(sec, idx) {
 
 async function shPlay(i) {
   if (!SH) return; const n = SH.sents.length; if (i < 0 || i >= n) return;
-  try { speechSynthesis.cancel() } catch (e) { } if (SH.skip) SH.skip();
+  R().hush(); if (SH.skip) SH.skip();
   const my = ++SH.token; SH.i = i; SH.playing = true; SH.state = 'listen'; shRender();
   const ok = () => SH && SH.token === my;
   while (ok()) {
@@ -286,7 +301,7 @@ function shDone() {
    <div class="glass shlist" style="margin-top:14px"><ol>${SH.sents.map((x, k) => `<li class="${SH.recs[k] ? 'done' : ''}"><button data-my="${k}"><span class="en">${esc(x.en)}</span><span class="ko">${SH.recs[k] ? '▶ 내 발음 듣기 · ' : ''}${esc(x.ko)}</span></button></li>`).join('')}</ol></div>`;
   $('#shx').onclick = shClose; $('#shcl').onclick = shClose;
   $('#shre').onclick = () => { if (!t.shHide) { t.shHide = true; R().save() } shPlay(0) };
-  $$('[data-my]').forEach(b => b.onclick = () => { const u = SH.recs[+b.dataset.my]; if (u) { try { if (SH.audio) SH.audio.pause(); SH.audio = new Audio(u); SH.audio.play() } catch (e) { } } else sayOne(SH.sents[+b.dataset.my].en) });
+  $$('[data-my]').forEach(b => b.onclick = () => { const u = SH.recs[+b.dataset.my]; if (u) { try { if (SH.audio) SH.audio.pause(); R().setSession('playback'); SH.audio = new Audio(u); SH.audio.play() } catch (e) { } } else sayOne(SH.sents[+b.dataset.my].en) });
 }
 
 /* ---------- 실전 진행 엔진 ---------- */
@@ -302,11 +317,9 @@ const PART_NAME = { read: '지문 읽기', pic: '사진 묘사', q: '질문에 �
 
 async function startRun(items, mode, setIdx) {
   unlockAudio();
-  RUN = { items, mode, setIdx, i: 0, recs: {}, scores: {}, stream: null, skip: null, dead: false, shownGroup: null, wake: null };
+  RUN = { items, mode, setIdx, i: 0, recs: {}, scores: {}, micOk: false, rec: null, skip: null, dead: false, shownGroup: null, wake: null };
   R().openStudy();
-  if (st().rec && navigator.mediaDevices && window.MediaRecorder) {
-    try { RUN.stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch (e) { R().toast('마이크를 쓸 수 없어 녹음 없이 진행해요') }
-  }
+  if (st().rec) { const ok = await micPermit(); if (RUN) RUN.micOk = ok; if (!ok) R().toast('마이크를 쓸 수 없어 녹음 없이 진행해요') }
   try { if (navigator.wakeLock) RUN.wake = await navigator.wakeLock.request('screen') } catch (e) { }
   const run = RUN;
   try {
@@ -316,9 +329,8 @@ async function startRun(items, mode, setIdx) {
 }
 const alive = run => { if (run.dead || RUN !== run) throw 'abort' };
 function stopAll(run) {
-  run.dead = true; try { speechSynthesis.cancel() } catch (e) { }
-  if (run.mr && run.mr.state !== 'inactive') try { run.mr.stop() } catch (e) { }
-  if (run.stream) run.stream.getTracks().forEach(t => t.stop());
+  run.dead = true; R().hush();
+  if (run.rec) recStop(run.rec);
   if (run.wake) try { run.wake.release() } catch (e) { }
   if (run.skip) run.skip();
 }
@@ -354,15 +366,11 @@ function speakP(run, text) {
   return new Promise(res => {
     let done = false; const fin = () => { if (done) return; done = true; clearTimeout(to); run.skip = null; res() };
     const words = text.split(/\s+/).length; const to = setTimeout(fin, (words * 520 + 2500) / SPD);
-    run.skip = () => { try { speechSynthesis.cancel() } catch (e) { } fin() };
+    run.skip = () => { R().hush(); fin() };
     setTZ(`<div class="tzrow"><span class="ph listen">${SPK} 듣기</span><button class="btn sm ghost" id="tskip">건너뛰기</button></div>`);
     $('#tskip').onclick = () => run.skip && run.skip();
-    if (SPD > 1 || !('speechSynthesis' in window)) { setTimeout(fin, 300); return }
-    try {
-      speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); const v = R().pickVoice();
-      u.lang = v ? v.lang : 'en-US'; if (v) u.voice = v; u.rate = Math.min(R().S.settings.rate || .9, 1);
-      u.onend = fin; u.onerror = fin; speechSynthesis.speak(u);
-    } catch (e) { fin() }
+    if (SPD > 1) { setTimeout(fin, 300); return }
+    R().speak(text, { rate: Math.min(R().S.settings.rate || .9, 1), onend: fin });
   });
 }
 
@@ -373,22 +381,15 @@ function phase(run, kind, sec, recKey) {
   return new Promise(res => {
     const total = sec * 1000 / SPD, t0 = Date.now(); let done = false, iv;
     const lab = { prep: '준비 시간', ans: '답변 시간', read: '자료 읽기' }[kind];
-    const canRec = kind === 'ans' && run.stream && recKey;
-    let chunks = [];
+    const canRec = kind === 'ans' && run.micOk && recKey;
+    const rec = canRec ? (run.rec = recStart()) : null;
     const fin = () => {
       if (done) return; done = true; clearInterval(iv); run.skip = null;
-      if (canRec && run.mr && run.mr.state !== 'inactive') { run.mr.onstop = () => { const b = new Blob(chunks, { type: run.mr.mimeType || 'audio/mp4' }); if (b.size) { if (run.recs[recKey]) URL.revokeObjectURL(run.recs[recKey]); run.recs[recKey] = URL.createObjectURL(b) } run.mr = null; res() }; try { run.mr.stop() } catch (e) { res() } }
+      if (rec) recStop(rec).then(b => { if (b) { if (run.recs[recKey]) URL.revokeObjectURL(run.recs[recKey]); run.recs[recKey] = URL.createObjectURL(b) } if (run.rec === rec) run.rec = null; res() });
       else res();
     };
     run.skip = fin;
     if (kind === 'ans') beep(880, .25); else if (kind === 'prep') beep(620, .18);
-    if (canRec) {
-      try {
-        const mt = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m));
-        run.mr = new MediaRecorder(run.stream, mt ? { mimeType: mt } : undefined);
-        run.mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data) }; run.mr.start();
-      } catch (e) { run.mr = null }
-    }
     const C = 2 * Math.PI * 44;
     setTZ(`<div class="tzrow"><div class="ring ${kind}"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="trk"/><circle cx="50" cy="50" r="44" class="bar" id="tbar" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg><b id="tsec">${sec}</b></div>
       <div class="tzinfo"><span class="ph ${kind}">${kind === 'ans' && canRec ? MIC + ' ' : ''}${lab}</span><small>${kind === 'ans' ? (canRec ? '녹음 중 · 끝까지 말하세요' : '소리 내어 끝까지 말하세요') : kind === 'read' ? '제목·날짜·시간·장소·취소 표시를 찾으세요' : '답변 틀을 떠올리세요'}</small></div>
@@ -442,7 +443,7 @@ async function runItem(run, it) {
 
 /* ---------- 결과 보기 ---------- */
 function finishRun(run) {
-  if (run.stream) run.stream.getTracks().forEach(t => t.stop());
+  if (run.rec) recStop(run.rec);
   if (run.wake) try { run.wake.release() } catch (e) { }
   run.reviewing = true; beep(660, .3);
   if (run.mode === 'mock') { const t = st(); t.mocks.push({ d: localISO(new Date()), set: run.setIdx, raw: null, est: null, g: '' }); run.mockRec = t.mocks[t.mocks.length - 1] }
@@ -457,7 +458,7 @@ function renderReview(run) {
     const sc = run.scores[it.id];
     const chips = Array.from({ length: it.max + 1 }, (_, v) => `<button class="sc ${sc === v ? 'on' : ''}" data-sc="${it.id}" data-v="${v}">${v}</button>`).join('');
     return `<article class="glass rv"><div class="tqh"><span class="badge new">${it.no}번 · ${PART_NAME[it.t]}</span><span class="sub">0–${it.max}점</span></div>
-      ${rec ? `<p class="sub" style="margin:10px 0 6px">내 답변</p><audio controls preload="metadata" src="${rec}"></audio>` : `<p class="sub" style="margin-top:10px">${run.stream ? '녹음된 소리가 없어요' : '녹음하지 않았어요'}</p>`}
+      ${rec ? `<p class="sub" style="margin:10px 0 6px">내 답변</p><audio controls preload="metadata" src="${rec}"></audio>` : `<p class="sub" style="margin-top:10px">${run.micOk ? '녹음된 소리가 없어요' : '녹음하지 않았어요'}</p>`}
       <details class="how" ${run.items.length === 1 ? 'open' : ''}><summary><span>모범 답안 보기</span></summary><div class="mb" data-mb="${it.id}">${modelBlock(it)}</div></details>
       <p class="sub" style="margin:12px 0 6px">자가 채점</p><div class="scs">${chips}</div></article>`;
   }).join('');

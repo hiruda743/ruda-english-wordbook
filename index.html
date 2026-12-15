@@ -459,9 +459,29 @@ if('speechSynthesis' in window){loadVoices();speechSynthesis.onvoiceschanged=()=
 function pickVoice(){if(!voices.length)return null;const n=S.settings.voice;if(n){const v=voices.find(v=>v.name===n);if(v)return v}
  for(const p of['Samantha','Ava','Allison','Google US English','Microsoft Aria','Alex','Karen','Daniel']){const v=voices.find(v=>v.name.includes(p)&&/en[-_]US/i.test(v.lang));if(v)return v}
  return voices.find(v=>/en[-_]US/i.test(v.lang))||voices[0]}
-function say(list,slow){if(!('speechSynthesis' in window)){toast('이 브라우저는 음성 읽기를 지원하지 않아요');return}
- try{speechSynthesis.cancel();const v=pickVoice();(Array.isArray(list)?list:[list]).forEach((t,i)=>{const u=new SpeechSynthesisUtterance(t.replace(/\bA\b but also \bB\b/,'not only this but also that'));
-  u.lang=v?v.lang:'en-US';if(v)u.voice=v;u.rate=slow?0.6:(i===0?S.settings.rate:Math.min(S.settings.rate,1));speechSynthesis.speak(u)})}catch(e){}}
+/* 아이폰: 무음 모드에서도 들리도록 미디어 재생 모드로 전환 + 말하기 안정화 */
+const SILENT='data:audio/wav;base64,UklGRmQGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YUAGAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
+let unmuted=false,sayT=null,curU=[],hintShown=false;
+function setSession(t){try{if(navigator.audioSession&&navigator.audioSession.type!==t)navigator.audioSession.type=t}catch(e){}}
+function unmute(){setSession('playback');if(unmuted)return;unmuted=true;
+ try{const a=new Audio(SILENT);a.setAttribute('playsinline','');const p=a.play();if(p&&p.catch)p.catch(()=>{unmuted=false})}catch(e){unmuted=false}}
+['pointerdown','touchend','keydown'].forEach(ev=>document.addEventListener(ev,unmute,{capture:true,passive:true}));
+function hush(){clearTimeout(sayT);curU=[];try{speechSynthesis.cancel()}catch(e){}}
+function speak(list,opt={}){
+ const done=()=>{if(opt.onend){const f=opt.onend;opt.onend=null;f()}};
+ if(!('speechSynthesis' in window)){toast('이 브라우저는 음성 읽기를 지원하지 않아요');done();return}
+ unmute();clearTimeout(sayT);const ss=speechSynthesis;
+ const arr=(Array.isArray(list)?list:[list]).filter(t=>t&&String(t).trim());if(!arr.length){done();return}
+ const go=()=>{try{ss.resume()}catch(e){}
+  const v=pickVoice();let started=false;
+  curU=arr.map((t,i)=>{const u=new SpeechSynthesisUtterance(String(t).replace(/\bA\b but also \bB\b/,'not only this but also that'));
+   u.lang=v?v.lang:'en-US';if(v)u.voice=v;u.volume=1;
+   u.rate=opt.rate!=null?opt.rate:(i===0?S.settings.rate:Math.min(S.settings.rate,1));u.onstart=()=>{started=true};return u});
+  const last=curU[curU.length-1],mine=curU;last.onend=()=>{if(curU===mine)curU=[];done()};last.onerror=last.onend;
+  curU.forEach(u=>{try{ss.speak(u)}catch(e){}});
+  setTimeout(()=>{if(!started&&curU===mine&&!hintShown){hintShown=true;toast('소리가 안 나면 볼륨을 올리고 무음 모드를 꺼 주세요')}},2500)};
+ if(ss.speaking||ss.pending){try{ss.cancel()}catch(e){}sayT=setTimeout(go,150)}else go()}
+function say(list,slow){speak(list,slow?{rate:0.6}:{})}
 
 /* ---------- 단어 풀 ---------- */
 const isIdiom=w=>w.deck==='i';
@@ -524,7 +544,7 @@ function buildWrong(){const list=active().filter(x=>card(x)&&card(x).w>0).sort((
 function openStudy(){$('#study').classList.add('on');document.body.classList.add('studying')}
 function start(items,kind){if(!items.length){toast('지금 학습할 단어가 없어요');return}
  Q={items,pos:0,ok:0,bad:0,failed:new Set(),wrongList:[],kind,ans:null};openStudy();renderItem()}
-function exit(){Q=null;T=null;try{speechSynthesis.cancel()}catch(e){}$('#study').classList.remove('on');document.body.classList.remove('studying');render()}
+function exit(){Q=null;T=null;hush();$('#study').classList.remove('on');document.body.classList.remove('studying');render()}
 
 /* ---------- 학습 화면 ---------- */
 function topBar(pos,len){const p=len?pos/len*100:0;
@@ -753,7 +773,7 @@ function ask(title,body,yes,yesLabel){$('#mt').textContent=title;$('#mb').textCo
  $('#mno').onclick=()=>$('#modal').classList.remove('on');$('#myes').onclick=()=>{$('#modal').classList.remove('on');yes()}}
 window.addEventListener('hashchange',()=>{if(!Q&&!T){render();window.scrollTo(0,0)}});
 
-window.RUDA={get S(){return S},save,toast,say,pickVoice,ask,openStudy,exit};
+window.RUDA={get S(){return S},save,toast,say,speak,hush,setSession,pickVoice,ask,openStudy,exit};
 
 /* ---------- 시작 ---------- */
 loadLocal();loadGh();
