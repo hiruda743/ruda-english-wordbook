@@ -104,28 +104,189 @@ function vPart(main, p) {
     <div class="frames">${p.frame.map(f => `<button class="frame" data-say="${esc(f[0].replace(/[↗↘]/g, '').replace(/___/g, 'something'))}"><span class="en">${esc(f[0])}</span><span class="ko">${esc(f[1])}</span></button>`).join('')}</div></section>
   <section class="glass pad"><h2>핵심 표현</h2><div class="tchips">${p.words.map(w => `<button class="tchip" data-say="${esc(w[0])}"><b>${esc(w[0])}</b><span>${esc(w[1])}</span></button>`).join('')}</div></section>
   <section class="glass pad"><h2>연습 문제</h2><p class="sub" style="margin-bottom:6px">실전과 같은 시간으로 진행되고, 끝나면 내 녹음과 모범 답안을 비교해요.</p>
-    <div class="prac">${items.map(it => `<div class="pq"><div class="pqt"><span class="tag ${t.done[it.id] ? 'learn' : ''}">${t.done[it.id] ? '연습함' : D.SETS[it.set].name.replace('모의고사 ', '세트 ') + ' · ' + it.no + '번'}</span><p>${esc(label(it))}</p></div><div class="pqa"><button class="btn sm" data-run="${it.id}">연습</button><button class="btn sm ghost" data-model="${it.id}">모범 답안</button></div><div class="pqm" id="m-${it.id}" hidden></div></div>`).join('')}</div>
-    <button class="btn" id="runall" style="margin-top:14px">이 파트 ${items.length}문제 이어서 연습</button></section>
+    <div class="prac">${items.map(it => `<div class="pq"><div class="pqt"><span class="tag ${t.done[it.id] ? 'learn' : ''}">${t.done[it.id] ? '연습함' : D.SETS[it.set].name.replace('모의고사 ', '세트 ') + ' · ' + it.no + '번'}</span><p>${esc(label(it))}</p></div><div class="pqa"><button class="btn sm" data-run="${it.id}">연습</button><button class="btn sm ghost" data-shd="${it.id}">따라 읽기</button><button class="btn sm ghost" data-model="${it.id}">모범 답안</button></div><div class="pqm" id="m-${it.id}" hidden></div></div>`).join('')}</div>
+    <div class="acts"><button class="btn" id="runall">${items.length}문제 이어서 연습</button><button class="btn ghost" id="shall">모범 답안 전체 따라 읽기</button></div></section>
   </div>`;
   $$('#main [data-say]').forEach(b => b.onclick = () => sayOne(b.dataset.say));
   const byId = id => items.find(i => i.id === id);
   $$('[data-run]').forEach(b => b.onclick = () => startRun([byId(b.dataset.run)], 'part'));
-  $$('[data-model]').forEach(b => b.onclick = () => { const el = $('#m-' + b.dataset.model); if (!el.hidden) { el.hidden = true; return } el.innerHTML = modelBlock(byId(b.dataset.model)); el.hidden = false; bindModel(el, byId(b.dataset.model)) });
+  $$('[data-model]').forEach(b => b.onclick = () => { const el = $('#m-' + b.dataset.model); if (!el.hidden) { el.hidden = true; return } el.innerHTML = modelBlock(byId(b.dataset.model)); el.hidden = false; bindModel(el, byId(b.dataset.model), () => R().exit()) });
   $('#runall').onclick = () => startRun(items, 'part');
+  $('#shall').onclick = () => shadow(items, () => R().exit());
+  $$('[data-shd]').forEach(b => b.onclick = () => shadow([byId(b.dataset.shd)], () => R().exit()));
 }
 
 /* 모범 답안 블록 */
 function modelText(it) { return it.t === 'read' ? it.text : it.model }
+function splitEn(s) { return s.replace(/\b([ap])\.m\./g, '$1§m§').replace(/\b(Mr|Ms|Mrs|Dr)\./g, '$1§').split(/(?<=[.?!]|[ap]§m§)\s+(?=[A-Z"'])/).map(x => x.replace(/§/g, '.')) }
+function sentsOf(it) { const en = splitEn(modelText(it)), ko = it.ko.split(/(?<=[.?!])\s+/); return en.map((e, k) => ({ en: e, ko: en.length === ko.length ? ko[k] : (k === 0 ? it.ko : '') })) }
 function modelBlock(it) {
   const tip = it.t === 'read' ? `<p class="note">읽기 포인트: ${esc(it.focus)}</p>` : '';
   const pic = it.t === 'pic' ? `<div class="tpic sm">${D.PICS[it.pic]}</div>` : '';
   const tbl = it.t === 'info' ? infoTable(it.grp) : '';
   const q = it.q ? `<p class="mq">Q. ${esc(it.q)}</p>` : '';
-  return `${pic}${tbl}${q}<div class="model"><div class="exrow"><p class="ex" style="font-size:17px">${esc(modelText(it))}</p><button class="iconbtn" data-ms aria-label="모범 답안 듣기">${SPK}</button></div><p class="exko">${esc(it.ko)}</p></div>${tip}`;
+  const ss = sentsOf(it);
+  return `${pic}${tbl}${q}<div class="model"><div class="mhead"><span class="sub">${it.t === 'read' ? '지문' : '모범 답안'} · ${ss.length}문장</span><button class="iconbtn t" data-ms aria-label="전체 듣기">${SPK} 전체 듣기</button></div>
+   <ol class="sents">${ss.map((s, k) => `<li><button data-s="${k}"><span class="en">${esc(s.en)}</span>${s.ko ? `<span class="ko">${esc(s.ko)}</span>` : ''}</button></li>`).join('')}</ol>
+   <button class="btn sm shbtn" data-sh>${MIC} 한 문장씩 따라 읽기</button></div>${tip}`;
 }
-function bindModel(el, it) { const b = el.querySelector('[data-ms]'); if (b) b.onclick = () => sayOne(modelText(it)) }
+function bindModel(el, it, back) {
+  const b = el.querySelector('[data-ms]'); if (b) b.onclick = () => sayOne(modelText(it));
+  const ss = sentsOf(it);
+  el.querySelectorAll('[data-s]').forEach(x => x.onclick = () => { el.querySelectorAll('[data-s]').forEach(y => y.classList.toggle('on', y === x)); sayOne(ss[+x.dataset.s].en) });
+  const s = el.querySelector('[data-sh]'); if (s) s.onclick = () => shadow([it], back || (() => R().exit()));
+}
 function infoTable(g) {
   return `<div class="infobox"><p class="it">${esc(g.title)}</p><p class="is">${esc(g.sub)}</p><table>${g.rows.map(r => `<tr${/CANCEL|MOVED/.test(r.join(' ')) ? ' class="x"' : ''}><td>${esc(r[0])}</td><td>${esc(r[1])}${r[2] ? `<small>${esc(r[2])}</small>` : ''}</td></tr>`).join('')}</table></div>`;
+}
+
+
+/* ---------- 한 문장씩 따라 읽기 ---------- */
+let SH = null;
+const PLAY = '<svg class="i" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+const PAUSE = '<svg class="i" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>';
+const PREV = '<svg class="i" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>';
+const NEXT = '<svg class="i" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
+const AGAIN = '<svg class="i" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v5h5"/></svg>';
+
+async function shadow(items, back) {
+  unlockAudio();
+  const t = st();
+  if (t.shReps == null) t.shReps = 1; if (t.shAuto == null) t.shAuto = true;
+  const sents = []; items.forEach(it => sentsOf(it).forEach((s, k, a) => sents.push({ it, en: s.en, ko: s.ko, k, n: a.length })));
+  if (SH) shStop();
+  SH = { items, sents, back, i: 0, token: 0, recs: {}, stream: null, mr: null, skip: null, playing: false, state: 'idle' };
+  if (!document.body.classList.contains('studying')) R().openStudy();
+  shRender();
+  if (t.rec && navigator.mediaDevices && window.MediaRecorder) {
+    try { SH.stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch (e) { }
+  }
+  if (SH) shPlay(0);
+}
+
+function shStop() {
+  if (!SH) return; SH.token++; try { speechSynthesis.cancel() } catch (e) { }
+  if (SH.skip) SH.skip();
+  if (SH.mr && SH.mr.state !== 'inactive') try { SH.mr.stop() } catch (e) { }
+  if (SH.stream) SH.stream.getTracks().forEach(x => x.stop());
+  if (SH.audio) try { SH.audio.pause() } catch (e) { }
+  Object.values(SH.recs).forEach(u => URL.revokeObjectURL(u));
+}
+function shClose() { const b = SH && SH.back; shStop(); SH = null; if (b) b() }
+
+function shRender() {
+  const s = SH.sents[SH.i], t = st(), n = SH.sents.length, multi = SH.items.length > 1;
+  const it = s.it, head = `${D.SETS[it.set].name.replace('모의고사', '세트')} · ${it.no}번 · ${PART_NAME[it.t]}`;
+  const hide = t.shHide;
+  $('#sw').innerHTML = `<div class="sbar"><button class="iconbtn" id="shx" aria-label="닫기">${XI}</button><div class="meter"><i style="width:${(SH.i + 1) / n * 100}%"></i></div><span class="cnt">${SH.i + 1} / ${n}</span></div>
+  <div class="stage"><div class="glass tq shcard">
+    <div class="tqh"><span class="badge new">${multi ? esc(head) : '따라 읽기'}</span><span class="sub">${s.k + 1} / ${s.n} 문장</span></div>
+    ${!multi ? `<p class="tdir">${esc(head)}</p>` : ''}
+    <p class="shen ${hide ? 'hid' : ''}" id="shen">${esc(s.en)}</p>
+    ${hide ? `<button class="peek" id="shpeek">영어 보기</button>` : ''}
+    <p class="shko">${esc(s.ko)}</p>
+    <div class="shs" id="shs"></div>
+    <div class="shctl">
+      <button class="iconbtn" id="shp" aria-label="이전 문장" ${SH.i === 0 ? 'disabled' : ''}>${PREV}</button>
+      <button class="iconbtn big" id="shplay" aria-label="${SH.playing ? '멈춤' : '재생'}">${SH.playing ? PAUSE : PLAY}</button>
+      <button class="iconbtn" id="shn" aria-label="다음 문장" ${SH.i === n - 1 ? 'disabled' : ''}>${NEXT}</button>
+    </div>
+    <div class="shmine">${SH.recs[SH.i] ? `<button class="btn sm ghost" id="shmy">${SPK} 내 발음 듣기</button><button class="btn sm ghost" id="shorig">${SPK} 원어민 다시</button>` : `<button class="btn sm ghost" id="shorig">${AGAIN} 다시 듣기</button>`}</div>
+  </div></div>
+  <div class="glass pad shopts">
+    <div class="shopt"><span>반복</span><div class="seg">${[1, 2, 3].map(r => `<button data-rep="${r}" class="${t.shReps === r ? 'on' : ''}">${r}회</button>`).join('')}</div></div>
+    <label class="shopt"><span>자동으로 다음 문장</span><input type="checkbox" class="tog" id="shauto" ${t.shAuto ? 'checked' : ''}></label>
+    <label class="shopt"><span>느리게 읽기</span><input type="checkbox" class="tog" id="shslow" ${t.shSlow ? 'checked' : ''}></label>
+    <label class="shopt"><span>영어 가리기 <small>한글만 보고 말하기</small></span><input type="checkbox" class="tog" id="shhide" ${hide ? 'checked' : ''}></label>
+  </div>
+  <div class="glass shlist"><p class="sub" style="padding:14px 18px 6px">전체 문장 · 눌러서 이동</p><ol>${SH.sents.map((x, k) => `<li class="${k === SH.i ? 'on' : ''}${SH.recs[k] ? ' done' : ''}"><button data-j="${k}"><span class="en">${hide && k >= SH.i ? '••••••' : esc(x.en)}</span><span class="ko">${esc(x.ko)}</span></button></li>`).join('')}</ol></div>`;
+  $('#shx').onclick = shClose;
+  $('#shp').onclick = () => shPlay(SH.i - 1);
+  $('#shn').onclick = () => shPlay(SH.i + 1);
+  $('#shplay').onclick = () => { if (SH.playing) { SH.token++; try { speechSynthesis.cancel() } catch (e) { } if (SH.skip) SH.skip(); SH.playing = false; shStatus('idle'); shRender() } else shPlay(SH.i) };
+  $('#shorig').onclick = () => { SH.token++; if (SH.skip) SH.skip(); SH.playing = false; shRender(); sayOne(SH.sents[SH.i].en) };
+  if ($('#shmy')) $('#shmy').onclick = () => { SH.token++; try { speechSynthesis.cancel() } catch (e) { } if (SH.skip) SH.skip(); SH.playing = false; shRender(); try { SH.audio = new Audio(SH.recs[SH.i]); SH.audio.play() } catch (e) { } };
+  if ($('#shpeek')) $('#shpeek').onclick = () => { $('#shen').classList.remove('hid'); $('#shpeek').remove() };
+  $$('[data-rep]').forEach(b => b.onclick = () => { t.shReps = +b.dataset.rep; R().save(); $$('[data-rep]').forEach(x => x.classList.toggle('on', x === b)) });
+  $('#shauto').onchange = e => { t.shAuto = e.target.checked; R().save() };
+  $('#shslow').onchange = e => { t.shSlow = e.target.checked; R().save() };
+  $('#shhide').onchange = e => { t.shHide = e.target.checked; R().save(); const keep = SH.playing; shRender(); if (keep) shStatus(SH.state) };
+  $$('[data-j]').forEach(b => b.onclick = () => shPlay(+b.dataset.j));
+  shStatus(SH.state);
+  const on = document.querySelector('.shlist li.on'); if (on && on.scrollIntoView) { /* 목록 위치만 맞춤 */ }
+}
+
+function shStatus(kind, sec, left) {
+  SH.state = kind; const el = $('#shs'); if (!el) return;
+  if (kind === 'listen') el.innerHTML = `<span class="ph listen">${SPK} 원어민 듣기${st().shReps > 1 ? ` · ${SH.rep + 1}/${st().shReps}회` : ''}</span>`;
+  else if (kind === 'say') { sec = sec != null ? sec : SH.gapSec || 3; const C = 2 * Math.PI * 44; el.innerHTML = `<div class="ring ans sm"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="trk"/><circle cx="50" cy="50" r="44" class="bar" id="shbar" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg><b id="shsec">${Math.ceil(sec)}</b></div><span class="ph ans">${SH.stream ? MIC + ' ' : ''}따라 말하세요</span><button class="btn sm ghost" id="shok">다 말했어요</button>`; $('#shok').onclick = () => SH.skip && SH.skip() }
+  else if (kind === 'done') el.innerHTML = `<span class="ph read">잘했어요! 다음 문장으로 가거나 다시 들어 보세요</span>`;
+  else el.innerHTML = `<span class="sub">▶를 누르면 듣고 따라 말하기가 시작돼요</span>`;
+}
+
+function shSpeak(text, my) {
+  return new Promise(res => {
+    let done = false; const fin = () => { if (done) return; done = true; clearTimeout(to); if (SH) SH.skip = null; res() };
+    const to = setTimeout(fin, (text.split(/\s+/).length * (st().shSlow ? 800 : 520) + 2500) / SPD);
+    SH.skip = () => { try { speechSynthesis.cancel() } catch (e) { } fin() };
+    if (SPD > 1 || !('speechSynthesis' in window)) { setTimeout(fin, 200); return }
+    try {
+      speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); const v = R().pickVoice();
+      u.lang = v ? v.lang : 'en-US'; if (v) u.voice = v; u.rate = st().shSlow ? .6 : Math.min(R().S.settings.rate || .9, 1);
+      u.onend = fin; u.onerror = fin; speechSynthesis.speak(u);
+    } catch (e) { fin() }
+  });
+}
+
+function shGap(sec, idx) {
+  return new Promise(res => {
+    const total = sec * 1000 / SPD, t0 = Date.now(); let done = false, chunks = [], iv;
+    const canRec = !!SH.stream;
+    const fin = () => {
+      if (done) return; done = true; clearInterval(iv); if (SH) SH.skip = null;
+      if (canRec && SH && SH.mr && SH.mr.state !== 'inactive') {
+        const mr = SH.mr; mr.onstop = () => { const b = new Blob(chunks, { type: mr.mimeType || 'audio/mp4' }); if (SH && b.size) { if (SH.recs[idx]) URL.revokeObjectURL(SH.recs[idx]); SH.recs[idx] = URL.createObjectURL(b) } if (SH) SH.mr = null; res() };
+        try { mr.stop() } catch (e) { res() }
+      } else res();
+    };
+    SH.skip = fin;
+    if (canRec) { try { const mt = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)); SH.mr = new MediaRecorder(SH.stream, mt ? { mimeType: mt } : undefined); SH.mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data) }; SH.mr.start() } catch (e) { SH.mr = null } }
+    SH.gapSec = sec; shStatus('say', sec);
+    const C = 2 * Math.PI * 44;
+    iv = setInterval(() => { if (!SH) { clearInterval(iv); return } const el = Date.now() - t0, left = Math.max(0, total - el); const s = $('#shsec'), b = $('#shbar'); if (s) s.textContent = Math.ceil(left * SPD / 1000); if (b) b.setAttribute('stroke-dashoffset', String(C * el / total)); if (left <= 0) fin() }, 100);
+  });
+}
+
+async function shPlay(i) {
+  if (!SH) return; const n = SH.sents.length; if (i < 0 || i >= n) return;
+  try { speechSynthesis.cancel() } catch (e) { } if (SH.skip) SH.skip();
+  const my = ++SH.token; SH.i = i; SH.playing = true; SH.state = 'listen'; shRender();
+  const ok = () => SH && SH.token === my;
+  while (ok()) {
+    const s = SH.sents[SH.i], t = st();
+    const words = s.en.split(/\s+/).length, gap = Math.min(14, Math.max(3, words * (t.shSlow ? .75 : .55) + 1.5));
+    for (SH.rep = 0; SH.rep < t.shReps; SH.rep++) {
+      shStatus('listen'); await shSpeak(s.en, my); if (!ok()) return;
+      await shGap(gap, SH.i); if (!ok()) return;
+    }
+    if (t.shAuto && SH.i < n - 1) { SH.i++; SH.state = 'listen'; shRender(); continue }
+    SH.playing = false;
+    if (SH.i === n - 1 && t.shAuto) { shDone(); return }
+    SH.state = 'done'; shRender(); return;
+  }
+}
+
+function shDone() {
+  const t = st(), n = SH.sents.length, rec = Object.keys(SH.recs).length;
+  $('#sw').innerHTML = `<div class="sbar"><button class="iconbtn" id="shx" aria-label="닫기">${XI}</button><div class="meter"><i style="width:100%"></i></div><span class="cnt">완료</span></div>
+   <div class="glass pad" style="text-align:center"><h2 style="font-size:24px">${n}문장 다 따라 읽었어요</h2>
+   <p class="sub">${t.shHide ? '영어를 가리고도 끝까지 말했어요. 이제 연습 문제로 실전처럼 답해 보세요.' : '이번엔 영어를 가리고 한글만 보고 말해 보세요. 그게 되면 실전에서도 말이 나와요.'}</p>
+   ${rec ? `<p class="sub" style="margin-top:8px">아래 목록에서 문장마다 내 발음을 다시 들을 수 있어요.</p>` : ''}
+   <div class="acts"><button class="btn" id="shre">${t.shHide ? '처음부터 다시' : '영어 가리고 다시'}</button><button class="btn ghost" id="shcl">닫기</button></div></div>
+   <div class="glass shlist" style="margin-top:14px"><ol>${SH.sents.map((x, k) => `<li class="${SH.recs[k] ? 'done' : ''}"><button data-my="${k}"><span class="en">${esc(x.en)}</span><span class="ko">${SH.recs[k] ? '▶ 내 발음 듣기 · ' : ''}${esc(x.ko)}</span></button></li>`).join('')}</ol></div>`;
+  $('#shx').onclick = shClose; $('#shcl').onclick = shClose;
+  $('#shre').onclick = () => { if (!t.shHide) { t.shHide = true; R().save() } shPlay(0) };
+  $$('[data-my]').forEach(b => b.onclick = () => { const u = SH.recs[+b.dataset.my]; if (u) { try { if (SH.audio) SH.audio.pause(); SH.audio = new Audio(u); SH.audio.play() } catch (e) { } } else sayOne(SH.sents[+b.dataset.my].en) });
 }
 
 /* ---------- 실전 진행 엔진 ---------- */
@@ -311,7 +472,7 @@ function renderReview(run) {
    <div class="stack" style="margin-top:14px">${rows}</div>
    <div class="acts" style="margin-top:16px">${mock ? `<button class="btn" id="rsave" ${allScored ? '' : 'disabled'}>점수 저장</button>` : `<button class="btn ghost" id="ragain">다시 하기</button>`}<button class="btn ${mock ? 'ghost' : ''}" id="rdone">닫기</button></div>`;
   $('#tx').onclick = quit; $('#rdone').onclick = quit;
-  $$('[data-mb]').forEach(el => bindModel(el, run.items.find(i => i.id === el.dataset.mb)));
+  $$('[data-mb]').forEach(el => bindModel(el, run.items.find(i => i.id === el.dataset.mb), () => renderReview(run)));
   $$('[data-sc]').forEach(b => b.onclick = () => {
     run.scores[b.dataset.sc] = +b.dataset.v;
     $$(`[data-sc="${b.dataset.sc}"]`).forEach(x => x.classList.toggle('on', x === b));
