@@ -1,0 +1,329 @@
+/* 토스(토익스피킹) 준비 탭: 파트별 학습 + 실전 시간 모의고사 + 녹음·자가 채점 */
+window.TOSS = (() => {
+const D = window.TOSS_DATA;
+const R = () => window.RUDA;
+const $ = s => document.querySelector(s), $$ = s => document.querySelectorAll(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const SPD = /[?&]fast\b/.test(location.search) ? 25 : 1; // 테스트용 빠른 진행
+const SPK = '<svg class="i" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L13 19V5L7.5 9.5z"/><path d="M16.5 9a4.5 4.5 0 0 1 0 6"/></svg>';
+const XI = '<svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const MIC = '<svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
+
+/* ---------- 저장 상태 ---------- */
+function st() { const S = R().S; if (!S.toss) S.toss = {}; const t = S.toss; t.date = t.date || '2026-12-22'; t.mocks = t.mocks || []; t.done = t.done || {}; if (t.rec === undefined) t.rec = true; return t; }
+const pad = n => String(n).padStart(2, '0');
+const localISO = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+function dLeft() { const t = st(); const a = new Date(localISO(new Date()) + 'T00:00:00'), b = new Date(t.date + 'T00:00:00'); return Math.round((b - a) / 864e5); }
+const dateKo = iso => { const d = new Date(iso + 'T00:00:00'); return `${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})`; };
+function gradeOf(score) { if (score >= 200) return 'AH'; if (score >= 180) return 'AM'; if (score >= 160) return 'AL'; if (score >= 140) return 'IH'; if (score >= 130) return 'IM3'; if (score >= 120) return 'IM2'; if (score >= 110) return 'IM1'; if (score >= 90) return 'IL'; if (score >= 60) return 'NH'; return 'NM 이하'; }
+const estimate = raw => Math.round(raw / 35 * 20) * 10;
+
+/* ---------- 소리 ---------- */
+let AC = null;
+function beep(f = 880, d = .22) { try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); const o = AC.createOscillator(), g = AC.createGain(); o.frequency.value = f; o.connect(g); g.connect(AC.destination); g.gain.setValueAtTime(.0001, AC.currentTime); g.gain.exponentialRampToValueAtTime(.35, AC.currentTime + .02); g.gain.exponentialRampToValueAtTime(.0001, AC.currentTime + d); o.start(); o.stop(AC.currentTime + d + .02) } catch (e) { } }
+function unlockAudio() { try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); AC.resume() } catch (e) { } try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u) } catch (e) { } }
+function sayOne(text) { R().say(text) }
+
+/* ---------- 메인 화면 ---------- */
+function view(main, hash) {
+  const sub = (hash || '').split('/')[1];
+  if (sub && D.PARTS.some(p => p.id === sub)) return vPart(main, D.PARTS.find(p => p.id === sub));
+  if (sub === 'info') return vInfo(main);
+  return vHome(main);
+}
+
+function vHome(main) {
+  const t = st(), dl = dLeft();
+  const dTxt = dl > 0 ? `D-${dl}` : dl === 0 ? 'D-DAY' : '시험 끝';
+  const planKey = dl >= 6 ? 6 : dl;
+  const plan = D.PLAN[planKey];
+  const planRows = [6, 5, 4, 3, 2, 1, 0].map(k => { const p = D.PLAN[k]; const d = new Date(new Date(t.date + 'T00:00:00').getTime() - k * 864e5); return `<li class="${k === planKey ? 'now' : k > dl ? 'past' : ''}"><span>${d.getMonth() + 1}/${d.getDate()}</span><b>${esc(p[0])}</b><em>${esc(p[1])}</em></li>` }).join('');
+  const last = {}; t.mocks.forEach(m => { last[m.set] = m });
+  const doneCount = p => D.SETS.flatMap(s => s.items).filter(i => i.part === p.id && t.done[i.id]).length;
+  main.innerHTML = `<div class="stack">
+  <section class="glass pad tdday">
+    <div class="tdhead"><div><p class="sub">토익스피킹 시험</p><h2 style="margin:2px 0 0">${dateKo(t.date)}</h2></div><strong>${dTxt}</strong></div>
+    ${dl >= 0 && plan ? `<div class="todayplan"><span class="badge new">오늘 할 일</span><p><b>${esc(plan[0])}</b> · ${esc(plan[1])}</p></div>` : ''}
+    <details class="how" style="margin-top:12px"><summary class="sub">7일 계획 전체 보기</summary><ol class="tplan">${planRows}</ol></details>
+    <details class="how"><summary class="sub">시험 날짜 바꾸기</summary><div style="display:flex;gap:10px;margin-top:10px"><input class="field" type="date" id="tdate" value="${t.date}"><button class="btn sm" id="tdsave">저장</button></div></details>
+  </section>
+
+  <section class="glass pad">
+    <div class="maphead"><h2 style="margin:0">실전 모의고사</h2><span class="sub">11문항 · 약 20분</span></div>
+    <p class="sub" style="margin-bottom:12px">실제 시험처럼 문제를 읽어 주고, 준비·답변 시간이 자동으로 흘러가요. 답변은 녹음돼서 끝난 뒤 모범 답안과 비교해 들을 수 있어요.</p>
+    <div class="mocks">${D.SETS.map((s, i) => { const m = last[i]; return `<button class="mock" data-mock="${i}"><b>${esc(s.name)}</b><span>${m ? (m.est != null ? `${m.d.slice(5).replace('-', '/')} · 추정 ${m.est}점 ${esc(m.g)}` : `${m.d.slice(5).replace('-', '/')} 응시`) : '아직 안 봤어요'}</span></button>` }).join('')}</div>
+    <label class="set" style="padding:14px 2px 0;border:0"><span class="lab">답변 녹음하기<small>아이폰에서 처음 한 번 마이크 허용을 눌러 주세요</small></span><input type="checkbox" class="tog" id="trec" ${t.rec ? 'checked' : ''}></label>
+  </section>
+
+  <section class="glass pad">
+    <h2>파트별 학습</h2>
+    <div class="parts">${D.PARTS.map(p => `<a class="partcard" href="#toss/${p.id}"><span class="pno">${p.no}</span><div><b>${esc(p.name)}</b><small>${p.qs} · 준비 ${p.prep}${typeof p.prep === 'number' ? '초' : ''} · 답변 ${p.ans}초</small></div><em>${doneCount(p)}/${D.SETS.length * (p.id === 'p3' || p.id === 'p4' ? 3 : p.id === 'p5' ? 1 : 2)}</em></a>`).join('')}</div>
+  </section>
+
+  <a class="glass pad infolink" href="#toss/info"><div><h2 style="margin:0">시험 구성 · 등급표</h2><p class="sub">문항별 시간, 배점, 점수별 등급</p></div><span aria-hidden="true">›</span></a>
+  </div>`;
+  $$('[data-mock]').forEach(b => b.onclick = () => startRun(D.SETS[+b.dataset.mock].items, 'mock', +b.dataset.mock));
+  $('#trec').onchange = e => { st().rec = e.target.checked; R().save() };
+  $('#tdsave').onclick = () => { const v = $('#tdate').value; if (!v) return; st().date = v; R().save(); R().toast('시험 날짜를 저장했어요'); vHome(main) };
+}
+
+function vInfo(main) {
+  main.innerHTML = `<div class="stack">
+  <a class="back" href="#toss">‹ 토스 준비</a>
+  <section class="glass pad"><h2>시험 구성</h2>
+   <div class="tscroll"><table class="ttable"><thead><tr><th>파트</th><th>문항</th><th>유형</th><th>준비</th><th>답변</th><th>배점</th></tr></thead><tbody>
+   ${D.PARTS.map(p => `<tr><td>${p.no}</td><td>${p.qs}</td><td>${esc(p.name)}</td><td>${p.prep}${typeof p.prep === 'number' ? '초' : ''}</td><td>${p.ans}초</td><td>0–${p.max}</td></tr>`).join('')}
+   </tbody></table></div>
+   <ul class="tips"><li>컴퓨터 화면을 보고 헤드셋 마이크에 답변을 녹음하는 시험이에요. 총 11문항, 약 20분.</li><li>1–10번은 문항당 0–3점, 11번은 0–5점. 합계가 0–200점으로 환산돼요.</li><li>뒤 파트로 갈수록 평가 요소가 늘어나요: 발음 → 문법·어휘 → 내용의 완성도.</li><li>8–10번 자료는 45초 동안 읽고, 10번 질문은 두 번 들려줘요.</li></ul>
+  </section>
+  <section class="glass pad"><h2>등급표</h2>
+   <div class="tscroll"><table class="ttable"><thead><tr><th>점수</th><th>등급</th><th>수준</th><th>예전 표기</th></tr></thead><tbody>
+   ${D.GRADES.map(g => `<tr class="${['IM2', 'IM3', 'IH'].includes(g[1]) ? 'hl' : ''}"><td>${g[0]}</td><td><b>${g[1]}</b></td><td>${g[2]}</td><td>${g[3]}</td></tr>`).join('')}
+   </tbody></table></div>
+   <p class="note">2022년 6월부터 Level 숫자 대신 ACTFL 등급(AH~NL)으로 표기해요. 공고의 "Level 6 이상"은 IH(140점) 이상이에요. 이번 시험의 현실적인 목표는 IM2~IM3(120~130점)이에요.</p>
+  </section>
+  <section class="glass pad"><h2>시험 당일</h2><ul class="tips"><li>신분증을 꼭 챙기세요.</li><li>시험 시각 전에 도착하세요. 정해진 입실 시간이 지나면 들어갈 수 없어요.</li><li>장비 점검과 안내까지 합치면 약 50분이 걸려요.</li><li>옆 사람 목소리에 휩쓸리지 말고 평소보다 조금 크게 말하세요.</li><li>한 문항을 망쳐도 바로 잊고 다음 문항에 집중하세요.</li></ul></section>
+  </div>`;
+}
+
+function vPart(main, p) {
+  const t = st();
+  const items = D.SETS.flatMap(s => s.items).filter(i => i.part === p.id);
+  const label = it => it.t === 'read' ? it.text.split(/(?<=[.?!])\s/)[0] : it.t === 'pic' ? (it.hint.slice(0, 3).map(h => h[1]).join(', ') + ' 사진') : it.q;
+  main.innerHTML = `<div class="stack">
+  <a class="back" href="#toss">‹ 토스 준비</a>
+  <section class="glass pad">
+    <span class="badge new">${p.no} · ${p.qs}</span>
+    <h2 style="margin:10px 0 4px;font-size:24px">${esc(p.name)}</h2><p class="sub" style="margin-bottom:12px">${p.en}</p>
+    <p>${esc(p.what)}</p>
+    <div class="facts"><div><b>${p.prep}${typeof p.prep === 'number' ? '초' : ''}</b><span>준비</span></div><div><b>${p.ans}초</b><span>답변</span></div><div><b>0–${p.max}</b><span>문항당 점수</span></div></div>
+    <p class="sub" style="margin-top:14px">채점 포인트</p><div style="margin-top:6px">${p.score.map(s => `<span class="pill">${esc(s)}</span>`).join('')}</div>
+  </section>
+  <section class="glass pad"><h2>공부 방법</h2><ul class="tips">${p.tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>
+  <section class="glass pad"><h2>답변 틀</h2><p class="sub" style="margin-bottom:10px">문장을 누르면 발음을 들을 수 있어요. 소리 내어 3번씩 따라 하세요.</p>
+    <div class="frames">${p.frame.map(f => `<button class="frame" data-say="${esc(f[0].replace(/[↗↘]/g, '').replace(/___/g, 'something'))}"><span class="en">${esc(f[0])}</span><span class="ko">${esc(f[1])}</span></button>`).join('')}</div></section>
+  <section class="glass pad"><h2>핵심 표현</h2><div class="tchips">${p.words.map(w => `<button class="tchip" data-say="${esc(w[0])}"><b>${esc(w[0])}</b><span>${esc(w[1])}</span></button>`).join('')}</div></section>
+  <section class="glass pad"><h2>연습 문제</h2><p class="sub" style="margin-bottom:6px">실전과 같은 시간으로 진행되고, 끝나면 내 녹음과 모범 답안을 비교해요.</p>
+    <div class="prac">${items.map(it => `<div class="pq"><div class="pqt"><span class="tag ${t.done[it.id] ? 'learn' : ''}">${t.done[it.id] ? '연습함' : D.SETS[it.set].name.replace('모의고사 ', '세트 ') + ' · ' + it.no + '번'}</span><p>${esc(label(it))}</p></div><div class="pqa"><button class="btn sm" data-run="${it.id}">연습</button><button class="btn sm ghost" data-model="${it.id}">모범 답안</button></div><div class="pqm" id="m-${it.id}" hidden></div></div>`).join('')}</div>
+    <button class="btn" id="runall" style="margin-top:14px">이 파트 ${items.length}문제 이어서 연습</button></section>
+  </div>`;
+  $$('#main [data-say]').forEach(b => b.onclick = () => sayOne(b.dataset.say));
+  const byId = id => items.find(i => i.id === id);
+  $$('[data-run]').forEach(b => b.onclick = () => startRun([byId(b.dataset.run)], 'part'));
+  $$('[data-model]').forEach(b => b.onclick = () => { const el = $('#m-' + b.dataset.model); if (!el.hidden) { el.hidden = true; return } el.innerHTML = modelBlock(byId(b.dataset.model)); el.hidden = false; bindModel(el, byId(b.dataset.model)) });
+  $('#runall').onclick = () => startRun(items, 'part');
+}
+
+/* 모범 답안 블록 */
+function modelText(it) { return it.t === 'read' ? it.text : it.model }
+function modelBlock(it) {
+  const tip = it.t === 'read' ? `<p class="note">읽기 포인트: ${esc(it.focus)}</p>` : '';
+  const pic = it.t === 'pic' ? `<div class="tpic sm">${D.PICS[it.pic]}</div>` : '';
+  const tbl = it.t === 'info' ? infoTable(it.grp) : '';
+  const q = it.q ? `<p class="mq">Q. ${esc(it.q)}</p>` : '';
+  return `${pic}${tbl}${q}<div class="model"><div class="exrow"><p class="ex" style="font-size:17px">${esc(modelText(it))}</p><button class="iconbtn" data-ms aria-label="모범 답안 듣기">${SPK}</button></div><p class="exko">${esc(it.ko)}</p></div>${tip}`;
+}
+function bindModel(el, it) { const b = el.querySelector('[data-ms]'); if (b) b.onclick = () => sayOne(modelText(it)) }
+function infoTable(g) {
+  return `<div class="infobox"><p class="it">${esc(g.title)}</p><p class="is">${esc(g.sub)}</p><table>${g.rows.map(r => `<tr${/CANCEL|MOVED/.test(r.join(' ')) ? ' class="x"' : ''}><td>${esc(r[0])}</td><td>${esc(r[1])}${r[2] ? `<small>${esc(r[2])}</small>` : ''}</td></tr>`).join('')}</table></div>`;
+}
+
+/* ---------- 실전 진행 엔진 ---------- */
+let RUN = null;
+const DIR = {
+  read: '화면의 글을 소리 내어 읽으세요. 준비 45초, 답변 45초.',
+  pic: '사진을 최대한 자세히 묘사하세요. 준비 45초, 답변 30초.',
+  q: '전화 인터뷰 질문에 답하세요. 질문마다 준비 3초.',
+  info: '자료를 보고 질문에 답하세요. 자료 읽기 45초, 질문마다 준비 3초. 10번 질문은 두 번 들려줘요.',
+  op: '질문에 대한 의견을 이유와 예시를 들어 말하세요. 준비 45초, 답변 60초.',
+};
+const PART_NAME = { read: '지문 읽기', pic: '사진 묘사', q: '질문에 답하기', info: '정보 보고 답하기', op: '의견 말하기' };
+
+async function startRun(items, mode, setIdx) {
+  unlockAudio();
+  RUN = { items, mode, setIdx, i: 0, recs: {}, scores: {}, stream: null, skip: null, dead: false, shownGroup: null, wake: null };
+  R().openStudy();
+  if (st().rec && navigator.mediaDevices && window.MediaRecorder) {
+    try { RUN.stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch (e) { R().toast('마이크를 쓸 수 없어 녹음 없이 진행해요') }
+  }
+  try { if (navigator.wakeLock) RUN.wake = await navigator.wakeLock.request('screen') } catch (e) { }
+  const run = RUN;
+  try {
+    for (run.i = 0; run.i < items.length; run.i++) { alive(run); await runItem(run, items[run.i]) }
+    finishRun(run);
+  } catch (e) { if (e !== 'abort') { console.error(e); stopAll(run); R().toast('진행 중 문제가 생겼어요') } }
+}
+const alive = run => { if (run.dead || RUN !== run) throw 'abort' };
+function stopAll(run) {
+  run.dead = true; try { speechSynthesis.cancel() } catch (e) { }
+  if (run.mr && run.mr.state !== 'inactive') try { run.mr.stop() } catch (e) { }
+  if (run.stream) run.stream.getTracks().forEach(t => t.stop());
+  if (run.wake) try { run.wake.release() } catch (e) { }
+  if (run.skip) run.skip();
+}
+function quit() {
+  const run = RUN; if (!run) return;
+  const really = () => { stopAll(run); Object.values(run.recs).forEach(u => URL.revokeObjectURL(u)); RUN = null; R().exit() };
+  if (run.mode === 'mock' && !run.reviewing) R().ask('모의고사를 그만할까요?', '지금까지 녹음한 답변은 저장되지 않아요.', really, '그만하기'); else really();
+}
+
+function shell(run, it, content) {
+  const n = run.items.length, pos = run.i;
+  const title = run.mode === 'mock' ? `Question ${it.no} of 11` : `${D.SETS[it.set].name.replace('모의고사', '세트')} · ${it.no}번`;
+  $('#sw').innerHTML = `<div class="sbar"><button class="iconbtn" id="tx" aria-label="그만하기">${XI}</button><div class="meter"><i style="width:${pos / n * 100}%"></i></div><span class="cnt">${pos + 1} / ${n}</span></div>
+  <div class="stage"><div class="glass tq">
+   <div class="tqh"><span class="badge new">${title}</span><span class="sub">${PART_NAME[it.t]}</span></div>
+   <p class="tdir">${esc(DIR[it.t])}</p>
+   <div id="tc">${content}</div>
+  </div></div>
+  <div class="tz glass" id="tz"></div>`;
+  $('#tx').onclick = quit;
+}
+
+function contentFor(run, it, opts = {}) {
+  if (it.t === 'read') return `<p class="rtext">${esc(it.text)}</p>`;
+  if (it.t === 'pic') return `<div class="tpic">${D.PICS[it.pic]}</div>`;
+  if (it.t === 'op') return `<p class="qtext">${esc(it.q)}</p>`;
+  if (it.t === 'q') return `<p class="gintro">${esc(it.grp.intro)}</p>${opts.showQ ? `<p class="qtext">${esc(it.q)}</p>` : ''}`;
+  if (it.t === 'info') return infoTable(it.grp) + (opts.showQ ? `<p class="qtext sm">${esc(it.q)}</p>` : '');
+  return '';
+}
+
+function speakP(run, text) {
+  return new Promise(res => {
+    let done = false; const fin = () => { if (done) return; done = true; clearTimeout(to); run.skip = null; res() };
+    const words = text.split(/\s+/).length; const to = setTimeout(fin, (words * 520 + 2500) / SPD);
+    run.skip = () => { try { speechSynthesis.cancel() } catch (e) { } fin() };
+    setTZ(`<div class="tzrow"><span class="ph listen">${SPK} 듣기</span><button class="btn sm ghost" id="tskip">건너뛰기</button></div>`);
+    $('#tskip').onclick = () => run.skip && run.skip();
+    if (SPD > 1 || !('speechSynthesis' in window)) { setTimeout(fin, 300); return }
+    try {
+      speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); const v = R().pickVoice();
+      u.lang = v ? v.lang : 'en-US'; if (v) u.voice = v; u.rate = Math.min(R().S.settings.rate || .9, 1);
+      u.onend = fin; u.onerror = fin; speechSynthesis.speak(u);
+    } catch (e) { fin() }
+  });
+}
+
+function setTZ(h) { const z = $('#tz'); if (z) z.innerHTML = h }
+
+function phase(run, kind, sec, recKey) {
+  // kind: 'prep' | 'ans' | 'read'
+  return new Promise(res => {
+    const total = sec * 1000 / SPD, t0 = Date.now(); let done = false, iv;
+    const lab = { prep: '준비 시간', ans: '답변 시간', read: '자료 읽기' }[kind];
+    const canRec = kind === 'ans' && run.stream && recKey;
+    let chunks = [];
+    const fin = () => {
+      if (done) return; done = true; clearInterval(iv); run.skip = null;
+      if (canRec && run.mr && run.mr.state !== 'inactive') { run.mr.onstop = () => { const b = new Blob(chunks, { type: run.mr.mimeType || 'audio/mp4' }); if (b.size) { if (run.recs[recKey]) URL.revokeObjectURL(run.recs[recKey]); run.recs[recKey] = URL.createObjectURL(b) } run.mr = null; res() }; try { run.mr.stop() } catch (e) { res() } }
+      else res();
+    };
+    run.skip = fin;
+    if (kind === 'ans') beep(880, .25); else if (kind === 'prep') beep(620, .18);
+    if (canRec) {
+      try {
+        const mt = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m));
+        run.mr = new MediaRecorder(run.stream, mt ? { mimeType: mt } : undefined);
+        run.mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data) }; run.mr.start();
+      } catch (e) { run.mr = null }
+    }
+    const C = 2 * Math.PI * 44;
+    setTZ(`<div class="tzrow"><div class="ring ${kind}"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="trk"/><circle cx="50" cy="50" r="44" class="bar" id="tbar" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg><b id="tsec">${sec}</b></div>
+      <div class="tzinfo"><span class="ph ${kind}">${kind === 'ans' && canRec ? MIC + ' ' : ''}${lab}</span><small>${kind === 'ans' ? (canRec ? '녹음 중 · 끝까지 말하세요' : '소리 내어 끝까지 말하세요') : kind === 'read' ? '제목·날짜·시간·장소·취소 표시를 찾으세요' : '답변 틀을 떠올리세요'}</small></div>
+      <button class="btn sm ghost" id="tskip">${kind === 'ans' ? '답변 끝' : '바로 시작'}</button></div>`);
+    $('#tskip').onclick = fin;
+    iv = setInterval(() => {
+      if (run.dead) { clearInterval(iv); return }
+      const el = Date.now() - t0, left = Math.max(0, total - el);
+      const s = $('#tsec'), b = $('#tbar'); if (s) s.textContent = Math.ceil(left * SPD / 1000); if (b) b.setAttribute('stroke-dashoffset', String(C * (el / total)));
+      if (left <= 0) fin();
+    }, 100);
+  });
+}
+
+async function runItem(run, it) {
+  const mock = run.mode === 'mock';
+  if (it.t === 'read' || it.t === 'pic') {
+    shell(run, it, contentFor(run, it));
+    await phase(run, 'prep', 45); alive(run);
+    await phase(run, 'ans', it.t === 'read' ? 45 : 30, it.id); alive(run);
+  } else if (it.t === 'op') {
+    shell(run, it, contentFor(run, it));
+    await speakP(run, it.q); alive(run);
+    await phase(run, 'prep', 45); alive(run);
+    await phase(run, 'ans', 60, it.id); alive(run);
+  } else if (it.t === 'q') {
+    const first = run.shownGroup !== it.grp;
+    shell(run, it, contentFor(run, it));
+    if (first) { run.shownGroup = it.grp; await speakP(run, it.grp.intro); alive(run) }
+    $('#tc').innerHTML = contentFor(run, it, { showQ: true });
+    await speakP(run, it.q); alive(run);
+    await phase(run, 'prep', 3); alive(run);
+    await phase(run, 'ans', it.sec, it.id); alive(run);
+  } else if (it.t === 'info') {
+    const first = run.shownGroup !== it.grp;
+    shell(run, it, contentFor(run, it, { showQ: !mock }));
+    if (first) {
+      run.shownGroup = it.grp;
+      if (!mock) $('#tc').innerHTML = contentFor(run, it);
+      await phase(run, 'read', 45); alive(run);
+      await speakP(run, it.grp.caller); alive(run);
+      if (!mock) $('#tc').innerHTML = contentFor(run, it, { showQ: true });
+    }
+    await speakP(run, it.q); alive(run);
+    if (it.no === 10) { await speakP(run, it.q); alive(run) }
+    await phase(run, 'prep', 3); alive(run);
+    await phase(run, 'ans', it.sec, it.id); alive(run);
+  }
+  st().done[it.id] = (st().done[it.id] || 0) + 1;
+}
+
+/* ---------- 결과 보기 ---------- */
+function finishRun(run) {
+  if (run.stream) run.stream.getTracks().forEach(t => t.stop());
+  if (run.wake) try { run.wake.release() } catch (e) { }
+  run.reviewing = true; beep(660, .3);
+  if (run.mode === 'mock') { const t = st(); t.mocks.push({ d: localISO(new Date()), set: run.setIdx, raw: null, est: null, g: '' }); run.mockRec = t.mocks[t.mocks.length - 1] }
+  R().save();
+  renderReview(run);
+}
+
+function renderReview(run) {
+  const mock = run.mode === 'mock';
+  const rows = run.items.map((it, k) => {
+    const rec = run.recs[it.id];
+    const sc = run.scores[it.id];
+    const chips = Array.from({ length: it.max + 1 }, (_, v) => `<button class="sc ${sc === v ? 'on' : ''}" data-sc="${it.id}" data-v="${v}">${v}</button>`).join('');
+    return `<article class="glass rv"><div class="tqh"><span class="badge new">${it.no}번 · ${PART_NAME[it.t]}</span><span class="sub">0–${it.max}점</span></div>
+      ${rec ? `<p class="sub" style="margin:10px 0 6px">내 답변</p><audio controls preload="metadata" src="${rec}"></audio>` : `<p class="sub" style="margin-top:10px">${run.stream ? '녹음된 소리가 없어요' : '녹음하지 않았어요'}</p>`}
+      <details class="how" ${run.items.length === 1 ? 'open' : ''}><summary><span>모범 답안 보기</span></summary><div class="mb" data-mb="${it.id}">${modelBlock(it)}</div></details>
+      <p class="sub" style="margin:12px 0 6px">자가 채점</p><div class="scs">${chips}</div></article>`;
+  }).join('');
+  const raw = Object.values(run.scores).reduce((a, b) => a + b, 0), allScored = run.items.every(i => run.scores[i.id] != null);
+  const est = estimate(raw);
+  $('#sw').innerHTML = `<div class="sbar"><button class="iconbtn" id="tx" aria-label="닫기">${XI}</button><div class="meter"><i style="width:100%"></i></div><span class="cnt">완료</span></div>
+   <div class="glass pad" style="text-align:center"><h2 style="font-size:24px">${mock ? esc(D.SETS[run.setIdx].name) + ' 끝!' : '연습 끝!'}</h2>
+    <p class="sub">${Object.keys(run.recs).length ? '내 답변을 듣고 모범 답안과 비교해 보세요. 그다음 기준표를 보고 점수를 매겨 보세요.' : '모범 답안을 소리 내어 따라 읽고, 기준표를 보고 점수를 매겨 보세요.'}</p>
+    ${mock ? `<div class="sumgrid"><div><strong id="rraw">${raw}</strong><span class="sub">원점수 / 35</span></div><div><strong id="rest">${allScored ? est : '–'}</strong><span class="sub">추정 점수</span></div><div><strong id="rg">${allScored ? gradeOf(est) : '–'}</strong><span class="sub">추정 등급</span></div></div><p class="note">자가 채점으로 계산한 참고용 추정치예요. ETS 공식 환산표가 아니에요.</p>` : ''}
+   </div>
+   <details class="glass pad how rub" style="margin-top:14px"><summary>채점 기준 보기</summary><p class="sub" style="margin-top:10px">1–10번</p><ul class="tips">${D.RUBRIC[3].map(x => `<li>${esc(x)}</li>`).join('')}</ul><p class="sub" style="margin-top:10px">11번</p><ul class="tips">${D.RUBRIC[5].map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>
+   <div class="stack" style="margin-top:14px">${rows}</div>
+   <div class="acts" style="margin-top:16px">${mock ? `<button class="btn" id="rsave" ${allScored ? '' : 'disabled'}>점수 저장</button>` : `<button class="btn ghost" id="ragain">다시 하기</button>`}<button class="btn ${mock ? 'ghost' : ''}" id="rdone">닫기</button></div>`;
+  $('#tx').onclick = quit; $('#rdone').onclick = quit;
+  $$('[data-mb]').forEach(el => bindModel(el, run.items.find(i => i.id === el.dataset.mb)));
+  $$('[data-sc]').forEach(b => b.onclick = () => {
+    run.scores[b.dataset.sc] = +b.dataset.v;
+    $$(`[data-sc="${b.dataset.sc}"]`).forEach(x => x.classList.toggle('on', x === b));
+    if (mock) {
+      const raw = Object.values(run.scores).reduce((a, c) => a + c, 0), all = run.items.every(i => run.scores[i.id] != null), e = estimate(raw);
+      $('#rraw').textContent = raw; $('#rest').textContent = all ? e : '–'; $('#rg').textContent = all ? gradeOf(e) : '–'; $('#rsave').disabled = !all;
+    }
+  });
+  if (mock) $('#rsave').onclick = () => { const raw = Object.values(run.scores).reduce((a, c) => a + c, 0), e = estimate(raw); Object.assign(run.mockRec, { raw, est: e, g: gradeOf(e) }); R().save(); R().toast(`추정 ${e}점 ${gradeOf(e)}로 저장했어요`) };
+  else $('#ragain').onclick = () => { const items = run.items; stopAll(run); RUN = null; startRun(items, 'part') };
+  $('#sw').parentElement.scrollTo(0, 0);
+}
+
+return { view };
+})();
