@@ -54,6 +54,8 @@ function view(main, hash) {
   const sub = (hash || '').split('/')[1];
   if (sub && D.PARTS.some(p => p.id === sub)) return vPart(main, D.PARTS.find(p => p.id === sub));
   if (sub === 'info') return vInfo(main);
+  if (sub === 'w') return vWordCats(main);
+  if (sub && sub.startsWith('w-')) return vWordList(main, sub.slice(2));
   return vHome(main);
 }
 
@@ -73,6 +75,8 @@ function vHome(main) {
     <details class="how"><summary class="sub">시험 날짜 바꾸기</summary><div style="display:flex;gap:10px;margin-top:10px"><input class="field" type="date" id="tdate" value="${t.date}"><button class="btn sm" id="tdsave">저장</button></div></details>
   </section>
 
+  ${wordCard()}
+
   <section class="glass pad">
     <div class="maphead"><h2 style="margin:0">실전 모의고사</h2><span class="sub">11문항 · 약 20분</span></div>
     <p class="sub" style="margin-bottom:12px">실제 시험처럼 문제를 읽어 주고, 준비·답변 시간이 자동으로 흘러가요. 답변은 녹음돼서 끝난 뒤 모범 답안과 비교해 들을 수 있어요.</p>
@@ -87,6 +91,7 @@ function vHome(main) {
 
   <a class="glass pad infolink" href="#toss/info"><div><h2 style="margin:0">시험 구성 · 등급표</h2><p class="sub">문항별 시간, 배점, 점수별 등급</p></div><span aria-hidden="true">›</span></a>
   </div>`;
+  bindWordCard();
   $$('[data-mock]').forEach(b => b.onclick = () => startRun(D.SETS[+b.dataset.mock].items, 'mock', +b.dataset.mock));
   $('#trec').onchange = e => { st().rec = e.target.checked; R().save() };
   $('#tdsave').onclick = () => { const v = $('#tdate').value; if (!v) return; st().date = v; R().save(); R().toast('시험 날짜를 저장했어요'); vHome(main) };
@@ -139,6 +144,53 @@ function vPart(main, p) {
   $('#runall').onclick = () => startRun(items, 'part');
   $('#shall').onclick = () => shadow(items, () => R().exit());
   $$('[data-shd]').forEach(b => b.onclick = () => shadow([byId(b.dataset.shd)], () => R().exit()));
+}
+
+
+/* ---------- 토스 빈출 단어장 ---------- */
+const TW = () => window.TOSS_WORDS;
+function wstat(cat) {
+  const r = R(), t = r.today(), pool = r.W.filter(x => x.deck === 't' && (!cat || x.cat === cat));
+  let learned = 0, master = 0, due = 0;
+  pool.forEach(w => { const c = r.card(w); if (c) { learned++; if (c.i >= 21) master++; if (c.d <= t) due++ } });
+  return { total: pool.length, learned, master, due, fresh: pool.length - learned };
+}
+function wordCard() {
+  if (!TW()) return '';
+  const s = wstat(), n = Math.min(20, s.fresh);
+  return `<section class="glass pad">
+    <div class="maphead"><h2 style="margin:0">토스 빈출 단어장</h2><span class="sub">${s.total}개 · 9개 묶음</span></div>
+    <p class="sub" style="margin-bottom:12px">파트별로 자주 나오는 단어와 표현이에요. 오픽 단어와 따로, 망각 곡선에 맞춰 복습돼요.</p>
+    <div class="facts" style="margin-top:0;border:0;padding-top:0"><div><b>${s.learned}</b><span>학습함</span></div><div><b>${s.due}</b><span>오늘 복습</span></div><div><b>${s.master}</b><span>마스터</span></div></div>
+    <div class="meter" style="margin:14px 0 4px"><i style="width:${s.total ? s.learned / s.total * 100 : 0}%"></i></div>
+    <div class="acts"><button class="btn" id="twgo" ${n + s.due ? '' : 'disabled'}>${n ? `새 ${n}개` : ''}${n && s.due ? ' + ' : ''}${s.due ? `복습 ${s.due}개` : ''}${!n && !s.due ? '오늘 몫 끝' : ' 학습'}</button><a class="btn ghost" href="#toss/w" style="display:grid;place-items:center;text-decoration:none">묶음별로 보기</a></div>
+  </section>`;
+}
+function bindWordCard() { const b = $('#twgo'); if (b) b.onclick = () => R().startToss(null, 20) }
+
+function vWordCats(main) {
+  main.innerHTML = `<div class="stack">
+  <a class="back" href="#toss">‹ 토스 준비</a>
+  ${wordCard()}
+  <section class="glass pad"><h2>묶음별 단어</h2><p class="sub" style="margin-bottom:10px">시험 직전에는 내가 약한 파트 묶음만 골라 학습하세요.</p>
+   <div class="parts">${TW().cats.map(c => { const s = wstat(c.id); return `<div class="wcat"><a href="#toss/w-${c.id}"><b>${esc(c.name)}</b><small>${esc(c.desc)}</small><span class="meter"><i style="width:${s.total ? s.learned / s.total * 100 : 0}%"></i></span><em>${s.learned}/${s.total} 학습 · 복습 ${s.due}</em></a><button class="btn sm" data-wc="${c.id}">학습</button></div>` }).join('')}</div>
+  </section></div>`;
+  bindWordCard();
+  $$('[data-wc]').forEach(b => b.onclick = () => R().startToss(b.dataset.wc, 10));
+}
+
+function vWordList(main, cat) {
+  const c = TW().cats.find(x => x.id === cat); if (!c) return vWordCats(main);
+  const r = R(), list = r.W.filter(x => x.deck === 't' && x.cat === cat), s = wstat(cat);
+  main.innerHTML = `<div class="stack">
+  <a class="back" href="#toss/w">‹ 토스 단어장</a>
+  <section class="glass pad"><span class="badge new">${s.learned}/${s.total} 학습</span><h2 style="margin:10px 0 4px;font-size:24px">${esc(c.name)}</h2><p class="sub">${esc(c.desc)}</p>
+   <div class="acts"><button class="btn" id="wcgo">${s.fresh ? `새 ${Math.min(10, s.fresh)}개` : '복습'} 학습</button><button class="btn ghost" id="wcsay">전체 듣기</button></div></section>
+  <p class="sub" style="margin:0 4px">단어를 누르면 예문이 열려요</p>
+  <div class="glass rows" id="wcl">${list.map(r.rowHtml).join('')}</div></div>`;
+  r.bindRows($('#wcl'));
+  $('#wcgo').onclick = () => r.startToss(cat, 10);
+  $('#wcsay').onclick = () => r.say(list.map(w => w.w));
 }
 
 /* 모범 답안 블록 */

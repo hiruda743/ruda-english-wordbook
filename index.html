@@ -337,6 +337,10 @@ ol.sents .en{font-size:16.5px;line-height:1.45}ol.sents .ko{font-size:13px;color
 .shlist li.on button{background:var(--p);color:var(--onp)}.shlist li.on .ko{color:var(--onp);opacity:.85}
 .shlist li.done .en::before{content:"✓ ";color:var(--ok)}
 .pqa .btn{white-space:nowrap}
+
+.wcat{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:12px 14px;border-radius:18px;background:var(--glass2);border:1px solid var(--line)}
+.wcat a{color:var(--ink);text-decoration:none;display:grid;gap:4px}.wcat b{font-weight:400;font-size:16.5px}.wcat small{font-size:12.5px;color:var(--sub)}
+.wcat .meter{height:6px;margin-top:4px}.wcat em{font-style:normal;font-size:12px;color:var(--sub)}
 </style>
 </head>
 <body>
@@ -359,6 +363,7 @@ ol.sents .en{font-size:16.5px;line-height:1.45}ol.sents .ko{font-size:13px;color
 <div class="modal" id="modal" role="dialog" aria-modal="true"><div class="glass"><h2 id="mt"></h2><p class="sub" id="mb"></p><div class="acts"><button class="btn ghost" id="mno">취소</button><button class="btn" id="myes">확인</button></div></div></div>
 <div class="toast glass" id="toast" role="status"></div>
 <script src="toss-data.js"></script>
+<script src="toss-words.js"></script>
 <script src="toss.js"></script>
 <script>
 {
@@ -485,6 +490,8 @@ function say(list,slow){speak(list,slow?{rate:0.6}:{})}
 
 /* ---------- 단어 풀 ---------- */
 const isIdiom=w=>w.deck==='i';
+const isToss=w=>w.deck==='t';
+const isLong=w=>isIdiom(w)||w.w.length>11;
 const active=()=>W.filter(x=>x.deck==='n'||(x.deck==='s'&&S.settings.useSup)||(x.deck==='i'&&S.settings.useIdioms));
 const wordsOnly=()=>active().filter(x=>!isIdiom(x));
 const idiomsOn=()=>S.settings.useIdioms?W.filter(isIdiom):[];
@@ -493,7 +500,7 @@ const startRank=()=>(S.level&&S.level.start)||1;
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 const toks=m=>m.split(/[,;()·~]/).map(s=>s.trim()).filter(Boolean);
 function overlap(a,b){const A=toks(a.m),B=toks(b.m);return A.some(x=>B.some(y=>x===y||x.startsWith(y)||y.startsWith(x)))}
-function distract(w,pool){pool=pool||(isIdiom(w)?W.filter(isIdiom):W.filter(x=>!isIdiom(x)));
+function distract(w,pool){pool=pool||(isToss(w)?W.filter(isToss):isIdiom(w)?W.filter(isIdiom):W.filter(x=>!isIdiom(x)&&!isToss(x)));
  const near=w.deck==='n'?pool.filter(x=>Math.abs(x.ord-w.ord)<500):pool;
  const same=shuffle(near.filter(x=>x!==w&&x.p0===w.p0)),any=shuffle(pool.filter(x=>x!==w&&x.p0!==w.p0)),out=[];
  for(const x of same.concat(shuffle(near.filter(x=>x!==w)),any)){if(out.length>=3)break;if(x===w||out.includes(x)||overlap(w,x)||out.some(o=>overlap(o,x)))continue;out.push(x)}return out}
@@ -503,7 +510,7 @@ function clozeRe(w){const base=w.w.replace(/\s*\(.*?\)/g,'').replace(/ -ing\b| A
 const clozeOK=w=>w.w.length>1&&clozeRe(w).test(w.ex);
 const hl=w=>clozeOK(w)?esc(w.ex).replace(clozeRe(w),'<mark>$1</mark>'):esc(w.ex);
 function pickMode(w){const c=card(w);let modes=['en2ko','en2ko','listen','ko2en','cloze'];if(c&&c.l>=2)modes=['ko2en','cloze','listen','ko2en'];
- if(isIdiom(w))modes=['en2ko','ko2en','cloze','cloze'];
+ if(isIdiom(w)||(isToss(w)&&w.w.includes(' ')))modes=['en2ko','ko2en','cloze','cloze'];
  let m=modes[Math.random()*modes.length|0];if(m==='cloze'&&!clozeOK(w))m='ko2en';return m}
 function status(w){const c=card(w);if(!c)return{t:w.deck==='n'&&w.ord<startRank()?'확인 전':'미학습',cls:''};if(c.i>=21)return{t:'마스터',cls:'master'};const d=c.d-today();return{t:d<=0?'오늘 복습':d+'일 후 복습',cls:'learn'}}
 const bandOf=w=>w.deck==='n'?BANDS.findIndex(b=>w.ord>=b[0]&&w.ord<=b[1]):(w.deck==='s'?0:-1);
@@ -511,14 +518,14 @@ const bandOf=w=>w.deck==='n'?BANDS.findIndex(b=>w.ord>=b[0]&&w.ord<=b[1]):(w.dec
 /* ---------- 망각 곡선 스케줄러 (SM-2 변형 + 오답 가중치) ---------- */
 const newCard=t=>({d:t,i:0,e:2.5,r:0,l:0,w:0,c:0,t:t,f:t});
 function grade(w,ok,hard,retry,isCheck){const t=today();let c=S.cards[w.key];const rec=dayRec();
- if(!c){c=S.cards[w.key]=newCard(t);if(isCheck)rec.k++;else if(isIdiom(w))rec.ni++;else rec.n++}else if(c.t!==t&&c.r+c.l>0)rec.r++;
+ if(!c){c=S.cards[w.key]=newCard(t);if(isCheck)rec.k++;else if(isToss(w))rec.nt=(rec.nt||0)+1;else if(isIdiom(w))rec.ni++;else rec.n++}else if(c.t!==t&&c.r+c.l>0)rec.r++;
  if(!ok){c.w++;c.l++;c.e=Math.max(1.3,+(c.e-0.2).toFixed(2));c.r=0;c.i=1;c.d=t+1;rec.w++}
  else if(retry){c.i=1;c.d=t+1}
  else{rec.c++;c.c++;c.r++;let base=c.r===1?1:c.r===2?3:Math.round(Math.max(c.i,1)*c.e);
   if(hard){base=Math.max(1,Math.round(base*0.5));c.e=Math.max(1.3,+(c.e-0.15).toFixed(2))}else c.e=Math.min(3,+(c.e+0.05).toFixed(2));
   let iv=Math.max(1,Math.round(base/(1+0.2*Math.min(c.l,5))));if(iv>4)iv=Math.round(iv*(0.92+Math.random()*0.16));c.i=iv;c.d=t+iv}
  c.t=t;save()}
-function markKnown(w,days,isCheck){const t=today(),rec=dayRec();if(!S.cards[w.key]){if(isCheck)rec.k++;else if(isIdiom(w))rec.ni++;else rec.n++}
+function markKnown(w,days,isCheck){const t=today(),rec=dayRec();if(!S.cards[w.key]){if(isCheck)rec.k++;else if(isToss(w))rec.nt=(rec.nt||0)+1;else if(isIdiom(w))rec.ni++;else rec.n++}
  if(isCheck)rec.c++;S.cards[w.key]=Object.assign(newCard(t),{r:2,i:days,e:2.6,d:t+days,c:1,k:isCheck?1:0});save()}
 const prio=w=>{const c=card(w);return(today()-c.d)+c.w*2+c.l*3+(c.e<2?3:0)};
 
@@ -541,6 +548,16 @@ function buildDaily(extra){const p=plan(extra),items=[];let ri=0,ki=0;
  rv(p.due.length);ck(p.checks.length);return items}
 function buildWrong(){const list=active().filter(x=>card(x)&&card(x).w>0).sort((a,b)=>card(b).w-card(a).w||card(b).l-card(a).l).slice(0,20);
  return shuffle(list).map(w=>({w,type:'quiz',mode:clozeOK(w)&&Math.random()<.4?'cloze':(Math.random()<.5?'ko2en':'listen')}))}
+function tossPool(cat){return W.filter(x=>isToss(x)&&(!cat||x.cat===cat))}
+function buildToss(cat,n){const t=today(),pool=tossPool(cat);
+ const due=pool.filter(x=>{const c=card(x);return c&&c.d<=t}).sort((a,b)=>prio(b)-prio(a)).slice(0,60);
+ const fresh=pool.filter(x=>!card(x)).slice(0,n),items=[];let ri=0;
+ const rv=k=>{while(k-->0&&ri<due.length){const w=due[ri++];items.push({w,type:'quiz',mode:pickMode(w)})}};
+ rv(Math.min(6,due.length));
+ for(let k=0;k<fresh.length;k+=5){const ch=fresh.slice(k,k+5);ch.forEach(w=>items.push({w,type:'intro'}));rv(2);shuffle(ch.slice()).forEach(w=>items.push({w,type:'quiz',mode:'en2ko'}));rv(2)}
+ rv(due.length);return items}
+function startToss(cat,n){const items=buildToss(cat,n==null?20:n);if(!items.length){toast(cat?'이 묶음은 오늘 학습할 단어가 없어요':'오늘 학습할 토스 단어가 없어요');return}TS={cat};start(items,'toss')}
+let TS=null;
 function openStudy(){$('#study').classList.add('on');document.body.classList.add('studying')}
 function start(items,kind){if(!items.length){toast('지금 학습할 단어가 없어요');return}
  Q={items,pos:0,ok:0,bad:0,failed:new Set(),wrongList:[],kind,ans:null};openStudy();renderItem()}
@@ -551,10 +568,10 @@ function topBar(pos,len){const p=len?pos/len*100:0;
  return `<div class="sbar"><button class="iconbtn" id="sx" aria-label="그만하기">${IC.x}</button><div class="meter"><i style="width:${p}%"></i></div><span class="cnt">${pos+1} / ${len}</span></div>`}
 const exBlock=w=>`<div class="exbox"><div class="exrow"><div><p class="ex">${hl(w)}</p><p class="exko">${esc(w.ko)}</p></div><button class="iconbtn" data-say="ex" aria-label="예문 듣기">${IC.spk}</button></div></div>`;
 const spkRow=()=>`<div class="spk"><button class="iconbtn t" data-say="w">${IC.spk}발음</button><button class="iconbtn t" data-say="slow">${IC.spk}천천히</button></div>`;
-const kindLab=w=>isIdiom(w)?'오픽 답변용':w.deck==='n'?'NGSL '+fmt(w.ord)+'위':'회화 보충';
+const kindLab=w=>isToss(w)?'토스 · '+((window.TOSS_WORDS.cats.find(c=>c.id===w.cat)||{}).name||''):isIdiom(w)?'오픽 답변용':w.deck==='n'?'NGSL '+fmt(w.ord)+'위':'회화 보충';
 function renderItem(){const it=Q.items[Q.pos];if(!it)return finish();const w=it.w;Q.ans=null;let h=topBar(Q.pos,Q.items.length);
  if(it.type==='intro'){
-  h+=`<div class="stage"><div class="glass qcard"><span class="badge new">새 ${isIdiom(w)?'표현':'단어'} · ${esc(kindLab(w))}</span><div class="word"${isIdiom(w)?' style="font-size:clamp(30px,8vw,42px)"':''}>${esc(w.w)}</div><span class="pos">${esc(w.pos)}</span>${spkRow()}
+  h+=`<div class="stage"><div class="glass qcard"><span class="badge new">새 ${isIdiom(w)?'표현':'단어'} · ${esc(kindLab(w))}</span><div class="word"${isLong(w)?' style="font-size:clamp(30px,8vw,42px)"':''}>${esc(w.w)}</div><span class="pos">${esc(w.pos)}</span>${spkRow()}
    <div class="mean">${esc(w.m)}</div>${exBlock(w)}</div></div>
    <div class="spacer"></div><div class="acts"><button class="btn ghost" id="known">이미 알아요</button><button class="btn" id="go">외웠어요</button></div>
    <p class="hint">이미 아는 단어는 4일 뒤 확인 문제로 한 번 나와요</p>`;
@@ -564,7 +581,7 @@ function renderItem(){const it=Q.items[Q.pos];if(!it)return finish();const w=it.
  }else{
   const opts=shuffle([w].concat(distract(w))),m=it.mode;let prompt='';
   const label=it.retry?'<span class="badge re">다시 도전</span>':it.check?'<span class="badge">레벨 확인 · 아는 단어인지 체크</span>':card(w)?'<span class="badge">복습</span>':'<span class="badge new">방금 배운 '+(isIdiom(w)?'표현':'단어')+'</span>';
-  const big=isIdiom(w)?' style="font-size:clamp(30px,8vw,42px)"':'';
+  const big=isLong(w)?' style="font-size:clamp(30px,8vw,42px)"':'';
   if(m==='en2ko')prompt=`${label}<div class="word"${big}>${esc(w.w)}</div><span class="pos">${esc(w.pos)}</span>${spkRow()}<p class="sub">알맞은 뜻을 고르세요</p>`;
   else if(m==='ko2en')prompt=`${label}<div class="prompt-mean">${esc(w.m)}</div><span class="pos">${esc(w.pos)}</span><p class="sub" style="margin-top:8px">알맞은 영어 ${isIdiom(w)?'표현':'단어'}를 고르세요</p>`;
   else if(m==='listen')prompt=`${label}<button class="bigspk" data-say="w" aria-label="다시 듣기">${IC.spk}</button><p class="sub">듣고 뜻을 고르세요. 원을 누르면 다시 들려요</p>`;
@@ -591,14 +608,14 @@ function next(hard){const {ok,it}=Q.ans,w=it.w;
  else{Q.bad++;if(!Q.failed.has(w.key)){Q.failed.add(w.key);Q.wrongList.push(w)}grade(w,false,false,false,!!it.check);
   const modes=['en2ko','ko2en','listen'].filter(x=>x!==it.mode);Q.items.splice(Math.min(Q.items.length,Q.pos+4),0,{w,type:'quiz',mode:modes[Math.random()*modes.length|0],retry:true})}
  Q.pos++;renderItem()}
-function finish(){const tot=Q.ok+Q.bad,acc=tot?Math.round(Q.ok/tot*100):0,more=Q.kind==='daily'&&wordsOnly().some(x=>!card(x));
+function finish(){const tot=Q.ok+Q.bad,acc=tot?Math.round(Q.ok/tot*100):0,more=Q.kind==='daily'?wordsOnly().some(x=>!card(x)):Q.kind==='toss'&&tossPool(TS&&TS.cat).some(x=>!card(x));
  $('#sw').innerHTML=`<div class="sbar"><button class="iconbtn" id="sx" aria-label="닫기">${IC.x}</button><div class="meter"><i style="width:100%"></i></div><span class="cnt">완료</span></div>
-  <div class="stage"><div class="glass qcard"><span class="badge">${Q.kind==='wrong'?'오답 다시 풀기':'오늘의 학습'}</span><div class="word" style="font-size:40px">오늘 몫 끝</div>
+  <div class="stage"><div class="glass qcard"><span class="badge">${Q.kind==='wrong'?'오답 다시 풀기':Q.kind==='toss'?'토스 단어장':'오늘의 학습'}</span><div class="word" style="font-size:40px">오늘 몫 끝</div>
   <p class="sub">맞힌 단어는 점점 긴 간격으로, 틀린 단어는 내일 다시 나와요.</p>
   <div class="sumgrid"><div><strong>${Q.ok}</strong><span class="sub">정답</span></div><div><strong>${Q.bad}</strong><span class="sub">오답</span></div><div><strong>${acc}%</strong><span class="sub">정답률</span></div></div>
   ${Q.wrongList.length?`<div style="text-align:left"><p class="sub" style="margin-bottom:8px">이번에 틀린 단어</p>${Q.wrongList.map(w=>`<span class="pill">${esc(w.w)} · ${esc(w.m)}</span>`).join('')}</div>`:''}
   </div></div><div class="spacer"></div><div class="acts">${more?'<button class="btn ghost" id="more10">새 단어 10개 더 배우기</button>':''}<button class="btn" id="home">홈으로</button></div>`;
- $('#sx').onclick=exit;$('#home').onclick=exit;const m=$('#more10');if(m)m.onclick=()=>{const it=buildDaily(10);Q=null;start(it,'daily')}}
+ $('#sx').onclick=exit;$('#home').onclick=exit;const m=$('#more10');if(m)m.onclick=()=>{if(Q.kind==='toss'){const it=buildToss(TS&&TS.cat,10);Q=null;start(it,'toss');return}const it=buildDaily(10);Q=null;start(it,'daily')}}
 
 /* ---------- 레벨 테스트 ---------- */
 const PER=4;
@@ -683,7 +700,7 @@ function vHome(){const t=today(),s=S.settings,tr=todayRec(),p=plan();const st=st
  $('#startD').onclick=()=>start(total?buildDaily():buildDaily(10),'daily');const lt=$('#lt');if(lt)lt.onclick=startTest}
 let fq='',ff='all',fb='-1',limit=150;const open=new Set();
 function vWords(){$('#main').innerHTML=`<input class="search" id="q" type="search" placeholder="영어나 뜻으로 찾기" value="${esc(fq)}" autocomplete="off" aria-label="단어 찾기">
- <div class="chips">${[['all','전체'],['new','미학습'],['learn','익히는 중'],['master','마스터'],['bad','자주 틀림'],['idiom','숙어·표현'],['sup','회화 보충']].map(([k,l])=>`<button class="chip ${ff===k?'on':''}" data-f="${k}">${l}</button>`).join('')}</div>
+ <div class="chips">${[['all','전체'],['new','미학습'],['learn','익히는 중'],['master','마스터'],['bad','자주 틀림'],['idiom','숙어·표현'],['sup','회화 보충'],['toss','토스']].map(([k,l])=>`<button class="chip ${ff===k?'on':''}" data-f="${k}">${l}</button>`).join('')}</div>
  <div class="filters"><select id="band" aria-label="빈도 구간"><option value="-1">모든 구간</option>${BANDS.map((b,i)=>`<option value="${i}" ${fb===String(i)?'selected':''}>NGSL ${bandLab(b)}위</option>`).join('')}</select></div>
  <p class="sub" id="cnt" style="margin:10px 4px 8px"></p><div class="glass rows" id="list"></div>`;
  $('#q').oninput=e=>{fq=e.target.value;limit=150;drawList()};
@@ -696,9 +713,9 @@ let byKey=new Map();
 function bindRows(root){root.querySelectorAll('[data-sp]').forEach(b=>b.onclick=e=>{e.stopPropagation();say(byKey.get(b.dataset.sp).w)});
  root.querySelectorAll('[data-spx]').forEach(b=>b.onclick=e=>{e.stopPropagation();say(byKey.get(b.dataset.spx).ex)});
  root.querySelectorAll('.row').forEach(r=>r.onclick=()=>{const k=r.dataset.k;open.has(k)?open.delete(k):open.add(k);r.classList.toggle('open')})}
-function drawList(){const q=fq.trim().toLowerCase();let list=ff==='idiom'?W.filter(isIdiom):ff==='sup'?W.filter(x=>x.deck==='s'):W.filter(x=>!isIdiom(x));
- if(fb!=='-1'&&ff!=='idiom'&&ff!=='sup'){const b=BANDS[+fb];list=list.filter(x=>x.deck==='n'&&x.ord>=b[0]&&x.ord<=b[1])}
- const bs=$('#band');if(bs)bs.disabled=ff==='idiom'||ff==='sup';
+function drawList(){const q=fq.trim().toLowerCase();let list=ff==='idiom'?W.filter(isIdiom):ff==='sup'?W.filter(x=>x.deck==='s'):ff==='toss'?W.filter(isToss):W.filter(x=>!isIdiom(x)&&!isToss(x));
+ if(fb!=='-1'&&ff!=='idiom'&&ff!=='sup'&&ff!=='toss'){const b=BANDS[+fb];list=list.filter(x=>x.deck==='n'&&x.ord>=b[0]&&x.ord<=b[1])}
+ const bs=$('#band');if(bs)bs.disabled=ff==='idiom'||ff==='sup'||ff==='toss';
  if(q)list=list.filter(x=>x.key.includes(q)||x.m.includes(q));
  list=list.filter(x=>{const c=card(x);if(ff==='new')return!c;if(ff==='learn')return c&&c.i<21;if(ff==='master')return c&&c.i>=21;if(ff==='bad')return c&&c.w>0;return true});
  if(ff==='bad')list.sort((a,b)=>card(b).w-card(a).w);else list.sort((a,b)=>a.deck===b.deck?a.ord-b.ord||a.i-b.i:0);
@@ -773,12 +790,13 @@ function ask(title,body,yes,yesLabel){$('#mt').textContent=title;$('#mb').textCo
  $('#mno').onclick=()=>$('#modal').classList.remove('on');$('#myes').onclick=()=>{$('#modal').classList.remove('on');yes()}}
 window.addEventListener('hashchange',()=>{if(!Q&&!T){render();window.scrollTo(0,0)}});
 
-window.RUDA={get S(){return S},save,toast,say,speak,hush,setSession,pickVoice,ask,openStudy,exit};
+window.RUDA={get S(){return S},get W(){return W},card,today,startToss,bindRows,rowHtml,save,toast,say,speak,hush,setSession,pickVoice,ask,openStudy,exit};
 
 /* ---------- 시작 ---------- */
 loadLocal();loadGh();
 fetch('words.json').then(r=>{if(!r.ok)throw 0;return r.json()}).then(a=>{
  W=a.map((x,i)=>({w:x[0],pos:x[1],m:x[2],ex:x[3],ko:x[4],deck:x[5]||'n',ord:x[6]||0,key:x[0].toLowerCase(),p0:x[1].split('·')[0],i}));
+ if(window.TOSS_WORDS){const seen=new Set();window.TOSS_WORDS.words.forEach(x=>{const key='t:'+x[0].toLowerCase();if(seen.has(key))return;seen.add(key);W.push({w:x[0],pos:x[1],m:x[2],ex:x[3],ko:x[4],deck:'t',cat:x[5],ord:0,key,p0:x[1].split('·')[0],i:W.length})})}
  byKey=new Map(W.map(w=>[w.key,w]));render();
  if(gh&&gh.gist)ghPull(false).catch(ghFail);initDb()})
  .catch(()=>{$('#main').innerHTML='<div class="glass pad empty">단어 데이터를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.</div>'});
